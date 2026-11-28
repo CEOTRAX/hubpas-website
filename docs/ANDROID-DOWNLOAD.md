@@ -1,11 +1,11 @@
 # Android download
 
-The [website download card](https://www.hubpas.com/#get-hubpas) offers a signed 64-bit Android release for version 1.0.48 (version code 49). The older 32-bit download remains version 1.0.45.
+The [website download card](https://www.hubpas.com/#get-hubpas) offers signed 64-bit and 32-bit Android releases for version 1.0.51 (version code 52).
 
 | Release | Firebase Storage object | Size | SHA-256 |
 | --- | --- | ---: | --- |
-| arm64 | `downloads/Hubpas-1.0.48-arm64-ac72e78c.apk` | 73,344,600 bytes | `ac72e78c28c5d37c07e02708a1a4ace1cf05e0f858827d4ff6d9435da699901a` |
-| armv7 | `downloads/Hubpas-1.0.45-armv7-a533830b.apk` | 59,310,541 bytes | `a533830b5ba0ec02f8106a62cb508e20556950b34b56377deb35ce23132462a8` |
+| arm64 | `downloads/Hubpas-1.0.51-arm64-bbede478.apk` | 73,369,866 bytes | `bbede4780803b5e3ae4851403ea011747ce9e1fb8b94c528f056712d5e2058ac` |
+| armv7 | `downloads/Hubpas-1.0.51-armv7-1d45dc75.apk` | 62,040,666 bytes | `1d45dc755171b0e5ac22aad5d3b66df29ee1ec2f68ee2b2e3217caf483a6f4ca` |
 
 Both are non-debuggable release builds of `com.hubpasstudio.hubpas`, signed by the existing Hubpas certificate. Signature, alignment, ABI, native class, and bundled web asset verification passed. The APKs are excluded from Git due to size.
 
