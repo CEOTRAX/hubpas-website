@@ -9,6 +9,11 @@ const labels = {
   savedEventDate: "Event date",
   savedEventStatus: "Status",
   userId: "Customer",
+  attendeeName: "Name on ticket",
+  guestBuyerName: "Purchaser",
+  guestPhone: "Purchaser phone",
+  ticketName: "Ticket",
+  ticketNumber: "Ticket number",
   fromUserId: "Sender",
   toUserId: "Recipient",
   counterpartyUserId: "Other customer",
@@ -186,7 +191,7 @@ export function columnsFor(resource) {
     ],
     events: ["title", "hostId", "dateTime", "venueName", "category", "status"],
     eventStatsDaily: ["eventId", "date", "views", "purchases", "revenue"],
-    tickets: ["userId", "ticketLabel", "price", "status", "createdAt"],
+    tickets: ["attendeeName", "guestBuyerName", "guestPhone", "ticketName", "price", "status", "createdAt"],
     ticketListings: ["sellerId", "buyerId", "price", "status", "createdAt"],
     venueBookings: [
       "requesterId",
@@ -272,6 +277,14 @@ export function columnsFor(resource) {
   );
 }
 export function displayCell(row, key) {
+  if (key === "attendeeName")
+    return readable(key, row.data.attendeeName || row.data.guestBuyerName || row.people?.userId?.name);
+  if (key === "guestBuyerName")
+    return readable(key, row.data.guestBuyerName || row.people?.userId?.name);
+  if (key === "guestPhone")
+    return readable(key, row.data.guestPhone || row.people?.userId?.phone);
+  if (key === "ticketName")
+    return readable(key, row.data.ticketName || row.data.ticketLabel || row.data.ticketTierId);
   if (key === "savedEvent")
     return row.relatedEvent?.title || "Event details unavailable";
   if (key === "savedEventDate")

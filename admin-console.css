@@ -951,6 +951,16 @@ footer {
 .event-management-items { display: grid; gap: 8px; }
 .event-management-items > div { display: flex; justify-content: space-between; gap: 14px; border-radius: 10px; padding: 11px 14px; background: #1c1c1c; }
 .event-management-items span { color: #aaa; text-align: right; }
+.event-ticket-table-wrap { max-width: 100%; overflow-x: auto; margin: 14px 0; border: 1px solid #343434; border-radius: 12px; }
+.event-ticket-table { width: 100%; min-width: 640px; border-collapse: collapse; }
+.event-ticket-table th, .event-ticket-table td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #303030; vertical-align: top; }
+.event-ticket-table th { color: #aaa; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.event-ticket-table tr:last-child td { border-bottom: 0; }
+.event-ticket-table td small { display: block; color: #999; margin-top: 3px; }
+.event-ticket-qr-preview { display: grid; justify-items: start; gap: 10px; width: fit-content; max-width: 100%; margin-top: 18px; padding: 16px; border: 1px solid #444; border-radius: 12px; background: #fff; color: #111; }
+.event-ticket-qr-preview[hidden] { display: none; }
+.event-ticket-qr-preview img { width: 256px; max-width: 100%; height: auto; }
+.event-ticket-qr-preview code { max-width: 256px; overflow-wrap: anywhere; white-space: normal; }
 .event-management-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 20px 0; }
 .event-management-form h3 { grid-column: 1 / -1; }
 .event-management-form button[type="submit"] { justify-self: start; }

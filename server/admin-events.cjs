@@ -1,4 +1,5 @@
 const { fail, safeId, sanitize, fingerprint } = require('./admin-policy.cjs');
+const { loadTicketSales } = require('./event-sales-report.cjs');
 
 const READ_ROLES = ['super_admin', 'operations', 'support', 'analyst'];
 const WRITE_ROLES = ['super_admin', 'operations'];
@@ -154,16 +155,21 @@ async function eventDetail(params, actor, services) {
   if (!snap.exists) fail(404, 'Event not found.');
   const data = snap.data();
   const safe = Object.fromEntries([...DETAIL_FIELDS, ...ACCESS_FIELDS, 'vendorSlots', 'sponsors', 'hostId', 'hostName', 'status', 'publicVisibility', 'visibilityUpdatedAt', 'coHosts', 'coHostIds', 'coHostAccess', 'goingCount', 'rsvpCount', 'views', 'revenue', 'createdAt', 'updatedAt'].filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]));
-  const [boosts, tickets, rsvps, going, audits, notifications, daily] = await Promise.all([
+  const salesPromise = actor.roles.includes('super_admin') && !actor.deniedResources?.includes('walletTransactions')
+    ? loadTicketSales(services.db, id, services.FieldPath).catch(() => ({ unavailable: true }))
+    : Promise.resolve(null);
+  const [boosts, tickets, rsvps, going, audits, notifications, daily, partnerAgreement, salesReport] = await Promise.all([
     services.db.collection('boostCampaigns').where('eventId', '==', id).limit(50).get(),
     services.db.collection('tickets').where('eventId', '==', id).limit(50).get(),
     snap.ref.collection('rsvps').limit(50).get(), snap.ref.collection('going').limit(50).get(),
     services.db.collection('adminAuditLogs').where('eventId', '==', id).limit(100).get(),
     services.db.collection('adminEventNotifications').where('eventId', '==', id).limit(50).get(),
     services.db.collection('eventStatsDaily').where('eventId', '==', id).limit(90).get(),
+    actor.roles.includes('super_admin') ? services.db.doc('venuePartnerAgreements/' + id).get() : Promise.resolve(null),
+    salesPromise,
   ]);
-  return { id, data: sanitize(safe), boosts: boosts.docs.map(doc => ({ id: doc.id, data: sanitize(doc.data()) })),
-    tickets: tickets.docs.map(doc => ({ id: doc.id, data: sanitize({ userId: doc.data().userId, status: doc.data().status, ticketTierId: doc.data().ticketTierId, createdAt: doc.data().createdAt, usedPax: doc.data().usedPax, totalPax: doc.data().totalPax }) })),
+  return { id, data: sanitize(safe), salesReport, ...(partnerAgreement?.exists ? { venuePartnerAgreement: sanitize(partnerAgreement.data()) } : {}), boosts: boosts.docs.map(doc => ({ id: doc.id, data: sanitize(doc.data()) })),
+    tickets: tickets.docs.map(ticketRow),
     rsvps: rsvps.docs.map(doc => ({ id: doc.id, data: sanitize(doc.data()) })),
     going: going.docs.map(doc => ({ id: doc.id, data: sanitize(doc.data()) })),
     audits: audits.docs.map(doc => ({ id: doc.id, data: sanitize(doc.data()) })).sort((a, b) => String(b.data.at || '').localeCompare(String(a.data.at || ''))),
@@ -171,6 +177,45 @@ async function eventDetail(params, actor, services) {
     daily: daily.docs.map(doc => ({ id: doc.id, data: sanitize({ date: doc.data().date, views: doc.data().views, clicks: doc.data().clicks, ticketSales: doc.data().ticketSales, revenue: doc.data().revenue, purchases: doc.data().purchases }) })).sort((a, b) => String(a.data.date || a.id).localeCompare(String(b.data.date || b.id))),
     countsLimited: { boosts: boosts.size === 50, tickets: tickets.size === 50, rsvps: rsvps.size === 50, going: going.size === 50, audits: audits.size === 100, notifications: notifications.size === 50, daily: daily.size === 90 },
   };
+}
+function ticketRow(doc) {
+  const data = doc.data();
+  return { id: doc.id, data: sanitize({
+    userId: data.userId, attendeeName: data.attendeeName || data.guestBuyerName,
+    guestBuyerName: data.guestBuyerName, guestPhone: data.guestPhone,
+    ticketName: data.ticketName || data.ticketLabel, ticketNumber: data.ticketNumber,
+    ticketTierId: data.ticketTierId, ticketType: data.ticketType,
+    price: data.price, status: data.status, createdAt: data.createdAt,
+    usedPax: data.usedPax, totalPax: data.totalPax,
+    qrAvailable: Boolean(data.qrCode),
+  }) };
+}
+async function eventTicketsPage(params, actor, services) {
+  requireEvents(actor);
+  const id = eventId(params.get('id'));
+  const after = params.get('after');
+  if (after && !safeId(after)) fail(400, 'Invalid ticket cursor.');
+  const event = await services.db.doc('events/' + id).get();
+  if (!event.exists) fail(404, 'Event not found.');
+  let query = services.db.collection('tickets').where('eventId', '==', id)
+    .orderBy(services.FieldPath.documentId()).limit(51);
+  if (after) query = query.startAfter(after);
+  const snapshot = await query.get();
+  const docs = snapshot.docs.slice(0, 50);
+  return { tickets: docs.map(ticketRow), nextAfter: snapshot.docs.length > 50 ? docs.at(-1).id : null };
+}
+async function eventTicketQr(params, actor, services) {
+  requireEvents(actor);
+  if (!actor.roles.includes('super_admin')) fail(403, 'Only the owner can view ticket QR codes.');
+  const id = eventId(params.get('id'));
+  const ticketId = params.get('ticketId');
+  if (!safeId(ticketId)) fail(400, 'Invalid ticket ID.');
+  const ticket = await services.db.collection('tickets').doc(ticketId).get();
+  if (!ticket.exists || ticket.data().eventId !== id) fail(404, 'Ticket not found for this event.');
+  const qrCode = String(ticket.data().qrCode || '');
+  if (!qrCode || qrCode.length > 500) fail(404, 'This ticket has no QR code.');
+  const svg = await require('qrcode').toString(qrCode, { type: 'svg', width: 256, margin: 2 });
+  return { ticketId, code: qrCode, image: 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64') };
 }
 async function mutateEvent(input, actor, services) {
   requireEvents(actor, true);
@@ -222,8 +267,9 @@ async function mutateEvent(input, actor, services) {
       assertAccessSafety(before, patch);
     } else {
       const coHosts = clean(input.value);
-      const permissionKeys = ['canEditEvent', 'canManageTickets', 'canViewAnalytics', 'scanTickets', 'canManageRevenue', 'canSendNotifications'];
+      const permissionKeys = ['canEditEvent', 'canManageTickets', 'canViewAnalytics', 'scanTickets', 'canManageRevenue', 'canSendNotifications', 'canManageAgents', 'canBoostEvent', 'venuePartner'];
       if (!Array.isArray(coHosts) || coHosts.some(item => !safeId(item.userId) || !['pending', 'accepted'].includes(item.status) || item.userId === before.hostId || !item.permissions || typeof item.permissions !== 'object' || Object.keys(item.permissions).some(key => !permissionKeys.includes(key) || typeof item.permissions[key] !== 'boolean'))) fail(400, 'Invalid co-host list.');
+      if (coHosts.some(item => item.permissions.venuePartner === true && permissionKeys.some(key => key !== 'venuePartner' && item.permissions[key] === true))) fail(400, 'Venue partner access must be exclusive.');
       if (new Set(coHosts.map(item => item.userId)).size !== coHosts.length) fail(400, 'Co-host UIDs must be unique.');
       patch = { coHosts, coHostIds: [...new Set(coHosts.map(item => item.userId))] };
     }
@@ -410,4 +456,52 @@ async function configureEventFeature(input, actor, services) {
   });
 }
 
-module.exports = { listEvents, eventDetail, mutateEvent, scanTicket, queueNotification, updateBoostTargeting, configureEventFeature, requireEvents };
+async function updateVenuePartnerAgreement(input, actor, services) {
+  if (!actor.roles?.includes('super_admin') || actor.deniedResources?.includes('events') || actor.deniedActions?.includes('venue.partner')) fail(403, 'Only a super admin can set venue partner revenue shares.');
+  const id = eventId(input?.id);
+  const value = input?.value;
+  const reason = String(input?.reason || '').trim();
+  const requestId = String(input?.requestId || '');
+  if (!value || typeof value !== 'object' || typeof value.active !== 'boolean' || reason.length < 10 || reason.length > 500 || !/^[A-Za-z0-9-]{12,100}$/.test(requestId)) fail(400, 'A valid agreement, reason, and request ID are required.');
+  if (value.active && (!safeId(value.partnerUid) || !Number.isFinite(value.sharePercent) || value.sharePercent <= 0 || value.sharePercent > 100 || Math.round(value.sharePercent * 100) !== value.sharePercent * 100)) fail(400, 'Choose a venue partner and a percentage from 0.01 to 100.');
+  const eventRef = services.db.doc('events/' + id);
+  const agreementRef = services.db.doc('venuePartnerAgreements/' + id);
+  const requestRef = services.db.doc('adminEventRequests/' + requestId);
+  const auditRef = services.db.collection('adminAuditLogs').doc();
+  const requestHash = fingerprint({ id, action: 'venuePartner', value, reason });
+  return services.db.runTransaction(async tx => {
+    const [eventSnap, agreementSnap, requestSnap] = await Promise.all([tx.get(eventRef), tx.get(agreementRef), tx.get(requestRef)]);
+    if (requestSnap.exists) {
+      if (requestSnap.data().actor !== actor.uid || requestSnap.data().requestHash !== requestHash) fail(409, 'Request ID was already used.');
+      return requestSnap.data().result;
+    }
+    if (!eventSnap.exists) fail(404, 'Event not found.');
+    const event = eventSnap.data();
+    const existing = agreementSnap.exists ? agreementSnap.data() : null;
+    if (value.active) {
+      const partner = Array.isArray(event.coHosts) && event.coHosts.find(item => item.userId === value.partnerUid && item.status === 'accepted' && item.permissions?.venuePartner === true);
+      if (!partner || Object.entries(partner.permissions).some(([key, selected]) => key !== 'venuePartner' && selected === true)) fail(409, 'The account must first accept exclusive venue partner access on this event.');
+      const account = await tx.get(services.db.doc('users/' + value.partnerUid));
+      if (!account.exists) fail(404, 'Venue partner account not found.');
+      const user = account.data();
+      const wallet = await tx.get(services.db.doc('wallet/' + value.partnerUid));
+      const financialAccountId = wallet.data()?.financialAccount?.accountId || wallet.data()?.wallet?.financialAccount?.accountId || user.wallet?.monime?.financialAccountId || user.monimeFinancialAccountId;
+      if (typeof financialAccountId !== 'string' || !financialAccountId.trim()) fail(409, 'The venue partner needs an active Hubpas financial account before payments can be enabled.');
+    }
+    const next = value.active ? {
+      active: true, partnerUid: value.partnerUid, shareBps: Math.round(value.sharePercent * 100),
+      eventId: id, updatedBy: actor.uid, updatedAt: services.FieldValue.serverTimestamp()
+    } : { active: false, partnerUid: existing?.partnerUid || '', shareBps: existing?.shareBps || 0,
+      eventId: id, updatedBy: actor.uid, updatedAt: services.FieldValue.serverTimestamp() };
+    const result = { ok: true, id, active: next.active, auditId: auditRef.id };
+    tx.set(agreementRef, next);
+    tx.create(auditRef, { actor: actor.uid, adminUid: actor.uid, roles: actor.roles, eventId: id,
+      action: 'event.venuePartner', target: agreementRef.path,
+      before: sanitize(existing), after: sanitize({ active: next.active, partnerUid: next.partnerUid, shareBps: next.shareBps }),
+      reason, requestId, at: services.FieldValue.serverTimestamp() });
+    tx.create(requestRef, { actor: actor.uid, requestHash, result, at: services.FieldValue.serverTimestamp() });
+    return result;
+  });
+}
+
+module.exports = { listEvents, eventDetail, eventTicketsPage, eventTicketQr, mutateEvent, scanTicket, queueNotification, updateBoostTargeting, configureEventFeature, updateVenuePartnerAgreement, requireEvents };

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="description" content="Hubpas production management console" />
     <title>Hubpas Management</title>
-    <link rel="stylesheet" href="admin-console.css" />
+    <link rel="stylesheet" href="admin-console.css?v=20261211-ticket-details" />
     <link rel="stylesheet" href="admin-redesign.css" />
   </head>
   <body>
@@ -246,11 +246,11 @@
               ><span>Search field</span
               ><select id="search-field"></select></label
             ><label class="field search-field"
-              ><span>Exact match</span
+              ><span id="record-search-label">Search</span
               ><input
                 type="search"
                 id="record-search"
-                placeholder="UID, record, user or provider reference…" /></label
+                placeholder="Enter a name or record ID…" /></label
             ><label class="field"
               ><span>Status</span
               ><select id="record-status">
@@ -395,6 +395,6 @@
         </form>
       </section>
     </div>
-    <script type="module" src="admin-console.mjs?v=20261122-list-columns-1"></script>
+    <script type="module" src="admin-console.mjs?v=20261211-ticket-details"></script>
   </body>
 </html>

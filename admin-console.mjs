@@ -10,7 +10,7 @@ import {
   displayCell,
   recordTitle,
   activityLabel,
-} from "./record-view.mjs?v=20261122-list-columns-1";
+} from "./record-view.mjs?v=20261211-ticket-details";
 export const escape = (value) =>
   String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -871,6 +871,7 @@ export async function mountDashboard({
       if (selection.sort) $("record-sort").value = selection.sort;
       $("search-field").value = selection.searchField || "userId";
       $("record-search").value = selection.search || "";
+      syncSearchHint();
     }
     if (id === "operations") loadHealth();
     else $("health").hidden = true;
@@ -957,6 +958,8 @@ export async function mountDashboard({
           "</option>",
       )
       .join("");
+    $("search-field").value = state.resource === "users" ? "displayName" : "id";
+    syncSearchHint();
     $("record-search").value = "";
     $("record-status").value = "all";
     $("record-sort").value = state.resource === "users" && $("period").value === "all" ? "id" : "newest";
@@ -964,6 +967,12 @@ export async function mountDashboard({
     $("event-panel").hidden =
       state.module !== "events" || state.resource !== "events";
   }
+  function syncSearchHint() {
+    const similar = ["username", "displayName", "name"].includes($("search-field").value);
+    $("record-search-label").textContent = similar ? "Name contains or resembles" : "Exact match";
+    $("record-search").placeholder = similar ? "Enter part of a name (2+ characters)…" : "Enter an exact ID or reference…";
+  }
+  $("search-field").onchange = syncSearchHint;
   function syncRecordSort() {
     const allDates = $("period").value === "all";
     const users = state.resource === "users";
@@ -1071,7 +1080,8 @@ export async function mountDashboard({
         state.rows.length +
         " results · page " +
         (state.previous.length + 1) +
-        " · " + $("record-sort").selectedOptions[0].textContent;
+        " · " + (result.searchMode || $("record-sort").selectedOptions[0].textContent) +
+        (result.limited ? " · first 2,000 records searched" : "");
       $("next").disabled = !state.cursor;
       $("previous").disabled = !state.previous.length;
       $("last-refresh").textContent =
@@ -2359,16 +2369,49 @@ export async function mountDashboard({
       const canConfigure = canEdit && !state.session.deniedActions?.includes("event.configure");
       const canManageVenuePartner = !preview && state.session.roles.includes("super_admin") && !state.session.deniedResources?.includes("events") && !state.session.deniedActions?.includes("venue.partner");
       const detailFields = ["title", "shortDescription", "description", "dateTime", "endDateTime", "location", "district", "fullAddress", "venueName", "category", "image", "promoVideo", "capacity"];
+      const tiers = Array.isArray(d.ticketTiers) ? d.ticketTiers : [];
+      const soldCount = tiers.reduce((sum, tier) => sum + (Number(tier.sold) || 0), 0);
+      const tierById = new Map(tiers.map(tier => [String(tier.id || tier.name), tier]));
+      const sales = detail.salesReport;
+      const financeSummary = sales && !sales.unavailable
+        ? '<div class="event-management-stats"><div><small>Settled gross sales</small><strong>' + escape(leones(sales.gross)) + '</strong></div><div><small>Recorded charges</small><strong>' + escape(leones(sales.charges)) + '</strong></div><div><small>Host net</small><strong>' + escape(leones(sales.hostNet)) + '</strong></div><div><small>Settled tickets</small><strong>' + escape(sales.quantity) + '</strong></div><div><small>Pending sales</small><strong>' + escape(sales.pending) + '</strong></div></div><p class="muted small">' + (sales.limited ? 'Financial totals cover the first 10,000 matching transactions. More records exist.' : 'Totals come from recorded settled ticket-sale transactions. Legacy sales without event-linked ledger entries may be absent.') + '</p>'
+        : '<p class="muted small">Ticket-sale ledger totals are unavailable for this role or event. Tier prices and sold counts remain visible.</p>';
+      const tierSummary = '<div class="event-management-group"><h3>Tickets and tables</h3><p class="muted small">Sold counts come from the event inventory. Remaining stock reflects the current tier values.</p>' + (tiers.length ? '<div class="event-ticket-table-wrap"><table class="event-ticket-table"><thead><tr><th>Access</th><th>Type</th><th>Price</th><th>Sold</th><th>Remaining</th></tr></thead><tbody>' + tiers.map(tier => '<tr><td><strong>' + escape(tier.name || 'Untitled') + '</strong></td><td>' + escape(tier.type || 'ticket') + '</td><td>' + escape(leones(Number(tier.price) || 0)) + '</td><td>' + escape(Number(tier.sold) || 0) + '</td><td>' + escape(Number(tier.quantity) || 0) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No ticket tiers have been set up.</p>') + '</div>';
       panel.innerHTML = '<div class="section-heading"><div><div class="eyebrow">Event operations · ' + escape(id) + '</div><h2>' + escape(d.title || "Untitled event") + '</h2><p class="muted">Hosted by ' + escape(d.hostName || d.hostId || "Unknown host") + ' · ' + escape(d.status || "unknown") + ' · Public visibility: <strong>' + escape(d.publicVisibility || "visible") + '</strong></p><a href="/event.html?id=' + encodeURIComponent(id) + '" target="_blank" rel="noopener">View public page ↗</a></div><button id="managed-event-close" type="button">Close</button></div>' +
-        '<div class="event-management-stats"><div><small>Views</small><strong>' + escape(d.views || 0) + '</strong></div><div><small>Going</small><strong>' + escape(d.goingCount || 0) + '</strong></div><div><small>RSVPs</small><strong>' + escape(d.rsvpCount || 0) + '</strong></div><div><small>Revenue recorded</small><strong>' + escape(d.revenue ?? "—") + '</strong></div><div><small>Boost campaigns</small><strong>' + detail.boosts.length + '</strong></div></div>' +
-        '<div class="event-management-tabs"><button type="button" data-event-tab="details">Event details</button><button type="button" data-event-tab="access">Access</button>' + (canManageVenuePartner ? '<button type="button" data-event-tab="partner">Venue partner</button>' : '') + '<button type="button" data-event-tab="lists">Access lists</button><button type="button" data-event-tab="analytics">Analytics & revenue</button><button type="button" data-event-tab="boosts">Boosts</button><button type="button" data-event-tab="notifications">Notifications</button><button type="button" data-event-tab="audit">Audit</button></div>' +
+        '<div class="event-management-stats"><div><small>Views</small><strong>' + escape(d.views || 0) + '</strong></div><div><small>Going</small><strong>' + escape(d.goingCount || 0) + '</strong></div><div><small>RSVPs</small><strong>' + escape(d.rsvpCount || 0) + '</strong></div><div><small>Tickets sold</small><strong>' + escape(soldCount) + '</strong></div><div><small>Boost campaigns</small><strong>' + detail.boosts.length + '</strong></div></div>' +
+        '<div class="event-management-tabs"><button type="button" data-event-tab="details">Event details</button><button type="button" data-event-tab="access">Access</button><button type="button" data-event-tab="tickets">Tickets</button>' + (canManageVenuePartner ? '<button type="button" data-event-tab="partner">Venue partner</button>' : '') + '<button type="button" data-event-tab="lists">Access lists</button><button type="button" data-event-tab="analytics">Analytics & revenue</button><button type="button" data-event-tab="boosts">Boosts</button><button type="button" data-event-tab="notifications">Notifications</button><button type="button" data-event-tab="audit">Audit</button></div>' +
         '<div id="managed-event-tab"></div><p class="muted small">Lists show up to 50 recent matching records each; audit shows up to 100. Use the linked workspace records for deeper investigation.</p><p id="managed-event-feedback" class="muted small" role="status"></p>';
       $("managed-event-close").onclick = () => { panel.hidden = true; state.managedEvent = null; };
+      const showTickets = async after => {
+        const content = $("managed-event-tab");
+        content.innerHTML = '<p class="muted">Loading tickets…</p>';
+        try {
+          const page = await api("event-management-tickets", new URLSearchParams({ id, ...(after ? { after } : {}) }));
+          if (state.managedEvent !== detail || !panel.querySelector('[data-event-tab="tickets"].active')) return;
+          content.innerHTML = '<div class="event-management-group"><h3>Issued tickets</h3><p class="muted small">50 tickets per page. Purchaser phone numbers are masked in the admin workspace. QR codes are available to the owner only.</p>' +
+            (page.tickets.length ? '<div class="event-ticket-table-wrap"><table class="event-ticket-table"><thead><tr><th>Ticket</th><th>Name on ticket</th><th>Purchaser</th><th>Price</th><th>Status</th><th>QR</th></tr></thead><tbody>' + page.tickets.map((row, index) => {
+              const t = row.data, tier = tierById.get(String(t.ticketTierId || ''));
+              return '<tr><td><strong>' + escape(t.ticketName || tier?.name || 'Ticket') + '</strong><small>' + escape(t.ticketNumber || row.id) + '</small></td><td>' + escape(t.attendeeName || t.guestBuyerName || 'Not recorded') + '</td><td>' + escape(t.guestBuyerName || t.userId || 'Not recorded') + '<small>' + escape(t.guestPhone || '') + '</small></td><td>' + escape(leones(Number(t.price) || 0)) + '</td><td>' + badge(t.status || 'unknown') + '</td><td>' + (t.qrAvailable && state.session.roles.includes('super_admin') ? '<button type="button" data-ticket-qr="' + index + '">View QR</button>' : '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>' : '<p class="muted">No tickets issued for this event.</p>') +
+            (page.nextAfter ? '<button type="button" id="managed-ticket-next">Next 50 tickets →</button>' : '') + '<div id="managed-ticket-qr-preview" class="event-ticket-qr-preview" hidden></div></div>';
+          if (page.nextAfter) $("managed-ticket-next").onclick = () => showTickets(page.nextAfter);
+          content.querySelectorAll('[data-ticket-qr]').forEach(button => button.onclick = async () => {
+            const row = page.tickets[Number(button.dataset.ticketQr)];
+            const preview = $("managed-ticket-qr-preview");
+            preview.hidden = false;
+            preview.textContent = 'Loading QR code…';
+            try {
+              const qr = await api('event-management-ticket-qr', new URLSearchParams({ id, ticketId: row.id }));
+              preview.innerHTML = '<strong>' + escape(row.data.ticketNumber || row.id) + '</strong><img alt="Ticket QR code" src="' + escape(qr.image) + '" /><code>' + escape(qr.code) + '</code>';
+            } catch (error) { preview.textContent = error.message; }
+          });
+        } catch (error) { content.textContent = error.message; }
+      };
       const renderTab = tab => {
         const content = $("managed-event-tab");
         panel.querySelectorAll("[data-event-tab]").forEach(button => button.classList.toggle("active", button.dataset.eventTab === tab));
         if (tab === "details") {
-          content.innerHTML = '<div class="event-management-group"><h3>Public discovery</h3><p>Current visibility: <strong>' + escape(d.publicVisibility || "visible") + '</strong>. Tickets and payment records remain intact.</p>' + (canEdit ? '<div class="detail-actions"><button data-visibility="hidden">Hide event</button><button data-visibility="visible">Restore publicly</button><button data-visibility="removed">Remove from discovery</button></div>' : '') + '</div>' +
+          content.innerHTML = tierSummary + '<div class="event-management-group"><h3>Ticket finances</h3>' + financeSummary + '</div>' + '<div class="event-management-group"><h3>Public discovery</h3><p>Current visibility: <strong>' + escape(d.publicVisibility || "visible") + '</strong>. Tickets and payment records remain intact.</p>' + (canEdit ? '<div class="detail-actions"><button data-visibility="hidden">Hide event</button><button data-visibility="visible">Restore publicly</button><button data-visibility="removed">Remove from discovery</button></div>' : '') + '</div>' +
             '<form id="managed-detail-form" class="event-management-form"><h3>Edit event</h3>' + detailFields.map(field => '<label class="field"><span>' + escape(fieldLabel(field)) + '</span>' + (field === "description" ? '<textarea name="' + field + '" rows="4">' + escape(d[field] || "") + '</textarea>' : '<input name="' + field + '" value="' + escape(d[field] ?? "") + '" />') + '</label>').join("") + (canEdit ? '<button type="submit">Save event details</button>' : '') + '</form>' +
             managedRows("Co-hosts", (d.coHosts || []).map((item, index) => ({ id: item.userId || String(index), data: item })), ["status"]) + (canEdit ? '<form id="managed-cohost-form" class="event-management-form"><label class="field"><span>Co-host UID to add or remove</span><input name="uid" required /></label>' + ["canEditEvent", "canManageTickets", "canViewAnalytics", "scanTickets", "canManageRevenue", "canSendNotifications"].map(key => '<label class="field"><span>' + escape(fieldLabel(key)) + '</span><input type="checkbox" name="' + key + '" /></label>').join("") + '<div class="detail-actions"><button type="submit" name="operation" value="add">Add co-host</button><button type="submit" name="operation" value="remove">Remove co-host</button></div></form>' : '');
           content.querySelectorAll("[data-visibility]").forEach(button => button.onclick = () => submitManagedAction(id, "visibility", button.dataset.visibility, "Change public visibility to " + button.dataset.visibility));
@@ -2376,6 +2419,8 @@ export async function mountDashboard({
             $("managed-detail-form").onsubmit = event => { event.preventDefault(); const patch = Object.fromEntries(new FormData(event.currentTarget).entries()); if (patch.capacity) patch.capacity = Number(patch.capacity); submitManagedAction(id, "details", patch, "Save event details"); };
             $("managed-cohost-form").onsubmit = event => { event.preventDefault(); const form = event.currentTarget, uid = form.elements.namedItem("uid").value.trim(), operation = event.submitter?.value; let next = [...(d.coHosts || [])].filter(item => item.userId !== uid); if (operation === "add") { const permissions = Object.fromEntries(["canEditEvent", "canManageTickets", "canViewAnalytics", "scanTickets", "canManageRevenue", "canSendNotifications"].map(key => [key, form.elements.namedItem(key).checked])); next.push({ userId: uid, status: "pending", permissions }); } submitManagedAction(id, "cohosts", next, operation === "add" ? "Add co-host" : "Remove co-host"); };
           }
+        } else if (tab === "tickets") {
+          void showTickets();
         } else if (tab === "partner" && canManageVenuePartner) {
           const agreement = detail.venuePartnerAgreement || {};
           const eligible = (d.coHosts || []).filter(item => item.status === "accepted" && item.permissions?.venuePartner === true);
@@ -2451,7 +2496,7 @@ export async function mountDashboard({
           const max = Math.max(1, ...days.map(day => Number(day.data.views) || 0));
           const tiers = d.ticketTiers || [];
           const gross = tiers.reduce((total, tier) => total + (Number(tier.sold) || 0) * (Number(tier.price) || 0), 0);
-          content.innerHTML = '<div class="event-management-stats"><div><small>Recorded event revenue</small><strong>' + escape(d.revenue ?? "—") + '</strong></div><div><small>Tier sales estimate</small><strong>Le ' + escape(gross.toFixed(2)) + '</strong></div><div><small>Tickets in current sample</small><strong>' + detail.tickets.length + '</strong></div><div><small>Boost campaigns</small><strong>' + detail.boosts.length + '</strong></div></div><div class="event-management-group"><h3>Daily views</h3><p class="muted small">Recent eventStatsDaily records. Revenue estimates do not replace settled ledger totals.</p><div class="event-management-chart">' + days.map(day => '<div title="' + escape((day.data.date || day.id) + ': ' + (day.data.views || 0) + ' views') + '"><span style="height:' + Math.max(3, Math.round((Number(day.data.views) || 0) / max * 100)) + '%"></span><small>' + escape(String(day.data.date || day.id).slice(-5)) + '</small></div>').join("") + '</div></div>' + managedRows("Daily performance", days, ["views", "clicks", "ticketSales", "revenue"]);
+          content.innerHTML = '<div class="event-management-group"><h3>Recorded ticket sales</h3>' + financeSummary + '</div><div class="event-management-stats"><div><small>Tier sales estimate</small><strong>' + escape(leones(gross)) + '</strong></div><div><small>Tickets sold in inventory</small><strong>' + escape(soldCount) + '</strong></div><div><small>Boost campaigns</small><strong>' + detail.boosts.length + '</strong></div></div><div class="event-management-group"><h3>Daily views</h3><p class="muted small">Recent eventStatsDaily records. The tier estimate can differ from settled sales because prices, refunds, and payment methods vary.</p><div class="event-management-chart">' + days.map(day => '<div title="' + escape((day.data.date || day.id) + ': ' + (day.data.views || 0) + ' views') + '"><span style="height:' + Math.max(3, Math.round((Number(day.data.views) || 0) / max * 100)) + '%"></span><small>' + escape(String(day.data.date || day.id).slice(-5)) + '</small></div>').join("") + '</div></div>' + managedRows("Daily performance", days, ["views", "clicks", "ticketSales", "revenue"]);
         } else if (tab === "boosts") {
           content.innerHTML = managedRows("Boost campaigns", detail.boosts, ["status", "startsAt", "endsAt", "budget"]) + (canBoost && detail.boosts.length ? '<form id="managed-boost-form" class="event-management-form"><h3>Edit campaign audience</h3><label class="field"><span>Campaign</span><select name="campaignId">' + detail.boosts.map(item => '<option value="' + escape(item.id) + '">' + escape(item.id) + '</option>').join("") + '</select></label><label class="field"><span>Districts, comma separated</span><input name="districts" required /></label><label class="field"><span>Age range</span><select name="ageRange">' + ["All", "18–24", "25–34", "35–44", "45–54", "55+"].map(value => '<option>' + value + '</option>').join("") + '</select></label><label class="field"><span>Gender</span><select name="gender"><option>Both</option><option>Male</option><option>Female</option></select></label><label class="field"><span>Interests, comma separated</span><input name="interests" /></label><button type="submit">Save targeting</button></form>' : '');
           if (canBoost && detail.boosts.length) {

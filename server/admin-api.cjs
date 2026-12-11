@@ -14,6 +14,7 @@ const { getAccess, setAccess } = require("./dashboard-access.cjs");
 const { enrichRecords } = require("./record-identities.cjs");
 const { cachedRead, storeFor } = require("./read-cache.cjs");
 const { listFields, summaryFields } = require("./record-projections.cjs");
+const { nameMatchScore } = require("./name-search.cjs");
 const localCursorSecret = crypto.randomBytes(32).toString("hex");
 const codec = {
   current: () => {
@@ -273,6 +274,48 @@ async function records(params, actor, services) {
     : null;
   if (previous && (previous.scope !== scope || previous.uid !== actor.uid))
     fail(400, "Cursor does not match this user and filter.");
+  const nameSearch = params.get("search")?.trim();
+  if (nameSearch && ["username", "displayName", "name"].includes(params.get("searchField"))) {
+    if (nameSearch.length < 2 || nameSearch.length > 80)
+      fail(400, "Enter at least two characters of a name.");
+    const projection = [...new Set([...listFields(name, resource), "username", "displayName", "name", resource.dateField, "status"])];
+    const matches = [];
+    const range = rangeFrom(params);
+    let lastId = null;
+    let scanned = 0;
+    let exhausted = false;
+    while (scanned < 2000) {
+      let query = ref.orderBy(services.FieldPath.documentId()).limit(Math.min(250, 2000 - scanned)).select(...projection);
+      if (lastId) query = query.startAfter(lastId);
+      const snapshot = await query.get();
+      if (!snapshot.docs.length) { exhausted = true; break; }
+      scanned += snapshot.docs.length;
+      lastId = snapshot.docs.at(-1).id;
+      for (const doc of snapshot.docs) {
+        const data = doc.data();
+        if (params.get("status") && params.get("status") !== "all" && data.status !== params.get("status")) continue;
+        if (range) {
+          const date = new Date(toDate(data[resource.dateField]));
+          if (!Number.isFinite(+date) || date < range.start || date >= range.end) continue;
+        }
+        const score = nameMatchScore(nameSearch, [data.username, data.displayName, data.name]);
+        if (score !== null) matches.push({ doc, score });
+      }
+      if (snapshot.docs.length < 250) { exhausted = true; break; }
+    }
+    matches.sort((a, b) => a.score - b.score || String(a.doc.data().displayName || a.doc.data().name || a.doc.data().username || "").localeCompare(String(b.doc.data().displayName || b.doc.data().name || b.doc.data().username || "")) || a.doc.id.localeCompare(b.doc.id));
+    const offset = Math.max(0, Math.min(2000, Number(previous?.offset) || 0));
+    const page = matches.slice(offset, offset + size);
+    return {
+      rows: await enrichRecords(page.map(({ doc }) => projectRecord(doc.id, doc.data(), resource, actor.roles, actor.deniedResources)), name, actor, services),
+      cursor: offset + size < matches.length ? codec.encode({ uid: actor.uid, scope, offset: offset + size, expires: Date.now() + 1800000 }) : null,
+      source: ref.path,
+      dateField: resource.dateField,
+      searchMode: "similar names",
+      limited: !exhausted,
+      scanned,
+    };
+  }
   const dateOrdered = sort !== "id",
     direction = sort === "oldest" ? "asc" : "desc",
     formats =
@@ -1375,6 +1418,10 @@ async function handleAdmin(req, res, provided) {
       return send(res, 200, await require('./admin-events.cjs').listEvents(url.searchParams, actor, services, codec));
     if (req.method === "GET" && path === "event-management-detail")
       return send(res, 200, await require('./admin-events.cjs').eventDetail(url.searchParams, actor, services));
+    if (req.method === "GET" && path === "event-management-tickets")
+      return send(res, 200, await require('./admin-events.cjs').eventTicketsPage(url.searchParams, actor, services));
+    if (req.method === "GET" && path === "event-management-ticket-qr")
+      return send(res, 200, await require('./admin-events.cjs').eventTicketQr(url.searchParams, actor, services));
     if (req.method === "POST" && path === "event-management") {
       const result = await require('./admin-events.cjs').mutateEvent(await bodyFrom(req), actor, services);
       storeFor(services).clear();

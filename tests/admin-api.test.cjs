@@ -2,6 +2,30 @@ const { test } = require("node:test"),
   assert = require("node:assert/strict");
 const { handleAdmin, patchFor } = require("../server/admin-api.cjs"),
   { fingerprint } = require("../server/admin-policy.cjs");
+const { nameMatchScore } = require("../server/name-search.cjs");
+
+test("name matching accepts partial and close spellings", () => {
+  assert.equal(nameMatchScore("reg", ["Regina Jabati"]), 1);
+  assert.equal(nameMatchScore("jabati", ["Regina Jabati"]), 2);
+  assert.equal(nameMatchScore("regna", ["Regina Jabati"]), 3);
+  assert.equal(nameMatchScore("regna", ["Ibrahim Sesay"]), null);
+});
+
+test("customer name search finds partial and similar names across saved name fields", async () => {
+  const db = database({
+    "adminRoleAssignments/operator": { active: true, roles: ["analyst"] },
+    "users/regina": { displayName: "Regina Jabati", username: "queenr", phone: "+23277000001" },
+    "users/ibrahim": { name: "Ibrahim Sesay", username: "ibs" },
+  });
+  for (const search of ["reg", "jabati", "regna"]) {
+    const result = await request(db, "records?resource=users&searchField=displayName&search=" + search);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.rows.map(row => row.id), ["regina"]);
+    assert.equal(result.body.searchMode, "similar names");
+  }
+  const exact = await request(db, "records?resource=users&searchField=id&search=reg");
+  assert.equal(exact.body.rows.length, 0);
+});
 const value = (data, key, id) =>
   key === "__name__" ? id : key.split(".").reduce((v, k) => v?.[k], data);
 const normalize = (v) =>

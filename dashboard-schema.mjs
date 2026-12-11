@@ -90,7 +90,7 @@ export const RESOURCES = {
   tickets: resource(
     "tickets",
     "createdAt",
-    "eventId userId sellerId status price ticketType ticketLabel ticketTierId purchaseTxId listingId listedForSale createdAt transferredAt refundedAt totalPax usedPax",
+    "eventId userId sellerId status price ticketType ticketLabel ticketName ticketNumber ticketTierId attendeeName guestBuyerName guestPhone purchaseTxId listingId listedForSale createdAt transferredAt refundedAt totalPax usedPax",
     all,
     { financial: true },
   ),

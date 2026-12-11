@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mutateEvent, eventDetail, listEvents, scanTicket, queueNotification, configureEventFeature } = require('../server/admin-events.cjs');
+const { mutateEvent, eventDetail, eventTicketQr, listEvents, scanTicket, queueNotification, configureEventFeature, updateVenuePartnerAgreement } = require('../server/admin-events.cjs');
 const { cursorCodec } = require('../server/admin-policy.cjs');
 
 function memoryServices() {
@@ -35,6 +35,7 @@ function memoryServices() {
         get: async target => snap(target.path),
         update: (target, patch) => staged.push(['update', target.path, patch]),
         create: (target, data) => staged.push(['create', target.path, data]),
+        set: (target, data) => staged.push(['set', target.path, data]),
       });
       for (const [kind, path, data] of staged) {
         if (kind === 'create' && values.has(path)) throw new Error('Already exists');
@@ -48,6 +49,16 @@ function memoryServices() {
 }
 const owner = { uid: 'admin-one', roles: ['super_admin'], deniedResources: [], deniedActions: [] };
 const request = (value, requestId = 'unique-request-123') => ({ id: 'e1', action: 'visibility', value, reason: 'Policy review requires a visibility change', requestId });
+
+test('ticket QR preview is scoped to the event and owner role', async () => {
+  const services = memoryServices();
+  const qr = await eventTicketQr(new URLSearchParams({ id: 'e1', ticketId: 't1' }), owner, services);
+  assert.equal(qr.code, 'ticket-secret');
+  assert.match(qr.image, /^data:image\/svg\+xml;base64,/);
+  await assert.rejects(eventTicketQr(new URLSearchParams({ id: 'e1', ticketId: 't1' }), { ...owner, roles: ['operations'] }, services), /Only the owner/);
+  services.values.set('tickets/t1', { ...services.values.get('tickets/t1'), eventId: 'other-event' });
+  await assert.rejects(eventTicketQr(new URLSearchParams({ id: 'e1', ticketId: 't1' }), owner, services), /not found for this event/);
+});
 
 test('admin visibility is atomic, audited, idempotent and preserves purchased tickets', async () => {
   const prior = process.env.ADMIN_EVENT_ACTIONS_ENABLED;
@@ -128,6 +139,26 @@ test('event feature configuration and notification queue are audited without pay
     assert.equal(services.values.get('tickets/t1').userId, 'buyer-one');
     assert.equal([...services.writes].some(([, path]) => path.startsWith('walletTransactions/')), false);
   } finally { if (prior === undefined) delete process.env.ADMIN_EVENT_ACTIONS_ENABLED; else process.env.ADMIN_EVENT_ACTIONS_ENABLED = prior; }
+});
+
+test('venue partner agreement is private, exclusive, audited and idempotent', async () => {
+  const services = memoryServices();
+  services.values.set('events/e1', { ...services.values.get('events/e1'), coHosts: [
+    { userId: 'venue-one', status: 'accepted', permissions: { venuePartner: true, scanTickets: false, canManageRevenue: false } },
+  ] });
+  services.values.set('users/venue-one', { name: 'Venue One', monimeFinancialAccountId: 'fac-venue' });
+  const input = { id: 'e1', value: { active: true, partnerUid: 'venue-one', sharePercent: 25 },
+    reason: 'Signed venue revenue sharing agreement', requestId: 'partner-request-123' };
+  const result = await updateVenuePartnerAgreement(input, owner, services);
+  assert.equal(result.ok, true);
+  assert.equal(services.values.get('venuePartnerAgreements/e1').shareBps, 2500);
+  assert.equal(services.values.get('events/e1').hostId, 'host-one');
+  assert.equal(services.values.get('adminAuditLogs/' + result.auditId).action, 'event.venuePartner');
+  assert.deepEqual(await updateVenuePartnerAgreement(input, owner, services), result);
+  await assert.rejects(updateVenuePartnerAgreement({ ...input, requestId: 'partner-request-124' },
+    { ...owner, roles: ['operations'] }, services), /Only a super admin/);
+  services.values.get('events/e1').coHosts[0].permissions.scanTickets = true;
+  await assert.rejects(updateVenuePartnerAgreement({ ...input, requestId: 'partner-request-125' }, owner, services), /exclusive venue partner/);
 });
 
 test('event search paginates without repeating rows and supports exact ID', async () => {

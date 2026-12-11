@@ -3,6 +3,7 @@
 const lists = {
   users:
     "displayName name username email phone city userPlan accountType verified walletBalance walletHeldBalance onboardingCompletedAt createdAt",
+  ultraAccessRequests: "displayName email userId requestedPeriod status createdAt reviewedAt",
   wallet: "userId walletBalance walletHeldBalance createdAt updatedAt",
   walletTransactions:
     "userId type amount amountMajor grossAmount feeAmount netAmount status timestamp counterpartyUserId",
@@ -13,7 +14,7 @@ const lists = {
   orders: "userId amount amountMajor status paidAt createdAt",
   events:
     "title hostId hostName dateTime venueName category categories location status publicOrPrivate",
-  tickets: "userId ticketLabel ticketType price status createdAt",
+  tickets: "userId attendeeName guestBuyerName guestPhone ticketName ticketNumber ticketLabel ticketType ticketTierId price status createdAt",
   venueBookings:
     "requesterId venueName spaceName startDateTime totalPrice paymentStatus status requestedAt",
   skillBookings:
