@@ -7,19 +7,19 @@
     },
     {
       "source": "/ticket/assets/:path*",
-      "destination": "https://dmap-50136.web.app/assets/:path*"
+      "destination": "https://app.hubpas.com/assets/:path*"
     },
     {
       "source": "/ticket/hubpas-icon.svg",
-      "destination": "https://dmap-50136.web.app/hubpas-icon.svg"
+      "destination": "https://app.hubpas.com/hubpas-icon.svg"
     },
     {
       "source": "/ticket/manifest.json",
-      "destination": "https://dmap-50136.web.app/manifest.json"
+      "destination": "https://app.hubpas.com/manifest.json"
     },
     {
       "source": "/ticket/:shareId",
-      "destination": "https://dmap-50136.web.app/ticket/:shareId"
+      "destination": "https://app.hubpas.com/ticket/:shareId"
     },
     {
       "source": "/api/site-metrics",
