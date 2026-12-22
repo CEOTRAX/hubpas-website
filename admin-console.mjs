@@ -1,5 +1,9 @@
 import { MODULES, RESOURCES, ACTIONS, VERSION } from "./dashboard-schema.mjs";
 import { dateRange, leones, eventStats, inRange, resourceSummary } from "./admin-insights.mjs";
+const formatAccountAmount = (minor, currency) =>
+  Number.isSafeInteger(minor) && ["SLE", "USD"].includes(currency)
+    ? new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100)
+    : "Balance unavailable";
 import {
   columnsFor,
   fieldLabel,
@@ -1374,7 +1378,10 @@ export async function mountDashboard({
         item("Account status", result.authStatus) +
         (result.financialAccess
           ? item("Current wallet balance", leones(d.walletBalance ?? NaN)) +
-            item("Held funds", leones(d.walletHeldBalance ?? NaN))
+            item("Held funds", leones(d.walletHeldBalance ?? NaN)) +
+            item("Financial account ID", d.monimeFinancialAccountId || d.financialAccount?.accountId || d.financialAccount?.id) +
+            item("Account currency", d.financialAccount?.currency || d.wallet?.currency) +
+            item("Account UVAN", d.monimeUvan || d.financialAccount?.uvan)
           : '<p class="muted">Wallet details are restricted for your role.</p>') +
         '<div class="account-control-shortcuts"><div class="eyebrow">Account controls</div><button id="profile-settings">App account settings →</button><button id="profile-permissions" ' +
         (!(preview || state.session.canManageAccess) ? "disabled" : "") +
@@ -2055,6 +2062,22 @@ export async function mountDashboard({
         '<p class="small muted">' +
         escape(summary.coverage) +
         " Unknown statuses, failed payments and reversals are excluded from confirmed volume. Main account reads are cached up to 15 seconds; customer wallet totals up to 60 seconds.</p></div></div>";
+      if (treasury && !treasury.restricted) {
+        api("accounts").then(({ accounts }) => {
+          if (request !== state.request || state.module !== "overview") return;
+          const usd = accounts.filter((account) => account.currency === "USD");
+          $("finance-overview").insertAdjacentHTML("beforeend",
+            '<div class="card"><h3>USD accounts</h3>' +
+            (usd.length ? usd.map((account) =>
+              '<div class="list-line"><span>' + escape(account.name || account.id) +
+              ' · ' + escape(account.id) + '</span><strong>' +
+              escape(formatAccountAmount(account.availableMinor, "USD")) +
+              '</strong></div><p class="small muted">UVAN: ' + escape(account.uvan || "Not returned") +
+              ' · status: ' + escape(account.status || "Not returned") + '</p>')
+              .join("") : '<p class="muted">No USD account returned by Monime.</p>') +
+            '</div>');
+        }).catch(() => {});
+      }
     };
     if (
       !state.session.roles.some((role) =>
@@ -2111,7 +2134,7 @@ export async function mountDashboard({
                 '<option value="' +
                 escape(account.id) +
                 '">' +
-                escape((account.name || account.id) + " · " + account.id) +
+                escape((account.name || account.id) + " · " + account.currency + " · " + account.id) +
                 "</option>",
             )
             .join("");
@@ -2209,7 +2232,7 @@ export async function mountDashboard({
           ? result.providerLastSuccess || result.fetchedAt
           : "None",
       ) +
-      '</p><label class="field"><span>Main account selector · verified accounts in configured Space</span><select id="main-account-select"><option>Loading verified accounts…</option></select></label><p id="account-selector-note" class="muted small">Selection changes inspection only. Payment routing is not modified.</p><div id="selected-account"></div></div><div class="card"><div class="eyebrow">Firestore · internal accounting ledger</div><h2>Treasury ledger</h2><div class="metric-value">' +
+      '</p><label class="field"><span>Financial accounts · SLE and USD in configured Space</span><select id="main-account-select"><option>Loading accounts…</option></select></label><p id="account-selector-note" class="muted small">Selection changes inspection only. Payment routing is not modified.</p><div id="selected-account"></div></div><div class="card"><div class="eyebrow">Firestore · internal accounting ledger</div><h2>Treasury ledger</h2><div class="metric-value">' +
       leones(result.ledger.balanceMajor ?? NaN) +
       '</div><details class="technical-info"><summary>Ledger source</summary><p class="code">platform/treasury.balance · major SLE units</p></details><p class="muted">This is not the authoritative provider balance or a complete revenue total.</p><div class="list-line"><span>Provider minus ledger</span><strong>' +
       leones(delta ?? NaN) +
@@ -2286,8 +2309,11 @@ export async function mountDashboard({
           " · " +
           escape(account.uvan || "UVAN not returned") +
           "</p><strong>" +
-          leones(account.availableMajor) +
+          escape(formatAccountAmount(account.availableMinor, account.currency)) +
           '</strong><p class="small muted">' +
+          'Currency: ' + escape(account.currency) + ' · account ID: ' + escape(account.id) +
+          ' · status: ' + escape(account.status || "Not returned") +
+          ' · raw minor units: ' + escape(account.availableMinor) + ' · ' +
           escape(account.environment) +
           " · inspected " +
           escape(account.verifiedAt) +

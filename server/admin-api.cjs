@@ -1488,13 +1488,16 @@ async function handleAdmin(req, res, provided) {
       return send(res, 200, {
         accounts: rows
           .slice(0, 50)
-          .filter((row) => row.currency === "SLE")
+          .filter((row) => ["SLE", "USD"].includes(row.currency))
           .map((row) => ({
             id: row.id,
             name: row.name,
             uvan: row.uvan,
             currency: row.currency,
             availableMinor: row.balance?.available?.value,
+            availableCurrency: row.balance?.available?.currency,
+            status: row.status,
+            environment: row.serverEnvironment || process.env.MONIME_ENV,
           })),
         notice:
           "Accounts returned by the configured Monime Space; changing payment routing is a separate approved reconciliation workflow.",
@@ -1511,8 +1514,8 @@ async function handleAdmin(req, res, provided) {
       );
       if (
         account.id !== id ||
-        account.currency !== "SLE" ||
-        account.balance?.available?.currency !== "SLE" ||
+        !["SLE", "USD"].includes(account.currency) ||
+        account.balance?.available?.currency !== account.currency ||
         !Number.isSafeInteger(account.balance.available.value)
       )
         fail(
@@ -1523,11 +1526,12 @@ async function handleAdmin(req, res, provided) {
         id: account.id,
         name: account.name,
         uvan: account.uvan,
-        currency: "SLE",
+        currency: account.currency,
         availableMinor: account.balance.available.value,
         availableMajor: account.balance.available.value / 100,
         verifiedAt: new Date().toISOString(),
         environment: account.serverEnvironment || process.env.MONIME_ENV,
+        status: account.status,
         selectionOnly: true,
       });
     }
