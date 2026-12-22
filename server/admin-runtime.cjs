@@ -80,7 +80,7 @@ function runtime() {
       require("./local-assignment-reader.cjs").assignmentReader(services);
   return services;
 }
-async function providerGet(path) {
+async function providerGet(path, { after, signal } = {}) {
   if (
     !/^\/(financial-accounts|payouts|internal-transfers|checkout-sessions)(\/[A-Za-z0-9-]+)?(\?withBalance=true)?$/.test(
       path,
@@ -89,20 +89,30 @@ async function providerGet(path) {
     throw new Error("Unsupported provider read.");
   const credentials =
     await require("./monime-credentials.cjs").monimeCredentials(runtime());
-  const response = await fetch("https://api.monime.io/v1" + path, {
+  const list = path === "/financial-accounts?withBalance=true";
+  const url = new URL("https://api.monime.io/v1" + path);
+  if (list) {
+    url.searchParams.set("limit", "50");
+    if (after) url.searchParams.set("after", after);
+  }
+  const response = await fetch(url, {
     headers: {
       Authorization: "Bearer " + credentials.token,
       "Monime-Space-Id": credentials.space,
       "Monime-Version": process.env.MONIME_VERSION || "caph.2025-08-23",
     },
     redirect: "error",
-    signal: AbortSignal.timeout(15000),
+    signal: signal || AbortSignal.timeout(15000),
   });
   if (!response.ok)
     throw new Error("Provider read unavailable (" + response.status + ").");
   const body = await response.json();
   if (!body.success || !body.result)
     throw new Error("Invalid provider response.");
+  if (list) {
+    if (!Array.isArray(body.result)) throw new Error("Invalid account list.");
+    return { items: body.result, next: body.pagination?.next };
+  }
   return Array.isArray(body.result)
     ? body.result
     : { ...body.result, serverEnvironment: credentials.environment };

@@ -1360,6 +1360,19 @@ export async function mountDashboard({
         '<div class="account-setting"><span>' + escape(label) +
         '</span><strong>' + escape(value) + '</strong></div>';
       const f = result.finance;
+      const usd = result.usdWallet;
+      const usdDetails = !result.financialAccess || usd === undefined ? "" :
+        '<section class="card app-settings-card"><div class="card-heading"><h3>USD account</h3></div>' +
+        (usd === null ? '<p class="muted">No USD wallet linked to this user.</p>' :
+          '<div class="account-settings-grid">' +
+          setting("Available balance", formatAccountAmount(usd.availableMinor, "USD")) +
+          setting("Financial account ID", usd.id || "Unavailable") +
+          setting("Account name", usd.name || "Unavailable") +
+          setting("UVAN", usd.uvan || "Unavailable") +
+          setting("Linked", readable("createdAt", usd.linkedAt)) +
+          (usd.status ? setting("Account status", usd.status) : "") + '</div>' +
+          (usd.unavailable ? '<p class="notice">USD account details could not be verified. Refresh to retry.</p>' : "")) +
+        '</section>';
       $("user-profile-view").innerHTML =
         '<div class="user-layout"><aside class="user-sidebar card"><div class="user-avatar">' +
         escape(name[0].toUpperCase()) +
@@ -1438,7 +1451,7 @@ export async function mountDashboard({
               "Confirmed principal · excludes charges",
             )
           : "") +
-        '</div><section class="card app-settings-card profile-details-card"><div class="card-heading"><div><div class="eyebrow">Customer profile</div><h3>Contact & address</h3></div></div><div class="account-settings-grid">' +
+        '</div>' + usdDetails + '<section class="card app-settings-card profile-details-card"><div class="card-heading"><div><div class="eyebrow">Customer profile</div><h3>Contact & address</h3></div></div><div class="account-settings-grid">' +
         setting("Sign-in email", p.email || d.email || "Not recorded") +
         setting("Backup email", p.contactAccess ? p.backupEmail || "Not recorded" : "Restricted for this role") +
         setting("Phone", p.phone || d.phone || "Not recorded") +
@@ -1944,7 +1957,7 @@ export async function mountDashboard({
           '<button class="workspace-link" data-shortcut="' + id + '"><span class="workspace-link-icon" aria-hidden="true">' + icon + '</span><span><strong>' + label + '</strong><small>' + description + '</small></span><span aria-hidden="true">→</span></button>',
         ).join('') : '<p class="muted">Your role has no additional workspaces assigned.</p>') +
         '</div></div>' +
-        '<div id="finance-overview"></div>' +
+        '<div id="finance-overview"></div><div id="usd-overview"></div>' +
         '<div class="dashboard-bottom-grid"><div class="card"><div class="card-heading"><div><div class="eyebrow">Data coverage</div><h2>About this view</h2></div></div><p class="muted">' + escape(result.coverage) +
         '</p><p class="small muted">Updated ' + escape(result.asOf) +
         ' · Counts are cached for up to 30 seconds.</p></div><div class="card"><div class="card-heading"><div><div class="eyebrow">Attention</div><h2>Source status</h2></div><span class="status-dot ' +
@@ -1957,10 +1970,35 @@ export async function mountDashboard({
         (button.onclick = () => openModule(button.dataset.shortcut)),
       );
       renderFinanceOverview(result, request, treasuryResult);
+      if (treasuryResult) renderUsdOverview(request);
     } catch (error) {
       if (request === state.request)
         $("overview").innerHTML =
           '<div class="notice error">' + escape(error.message) + "</div>";
+    }
+  }
+  async function renderUsdOverview(request) {
+    const target = $("usd-overview");
+    target.innerHTML = '<div class="card"><h3>USD accounts</h3><p role="status">Loading USD balances…</p></div>';
+    try {
+      const { accounts, complete } = await api("accounts");
+      if (request !== state.request || state.module !== "overview") return;
+      const usd = accounts.filter((a) => a.currency === "USD");
+      target.innerHTML = '<section class="card"><h3>USD accounts · ' + usd.length +
+        (complete ? "" : " shown") + '</h3>' +
+        (complete !== true ? '<p class="notice">The account list is incomplete. Refresh to check for more USD accounts.</p>'
+          : !usd.length ? '<p class="muted">No USD accounts in the connected Monime Space.</p>' : "") +
+        usd.map((account) =>
+          '<div class="list-line"><span>' + escape(account.name || account.id) +
+          '</span><strong>' + escape(formatAccountAmount(account.availableMinor, "USD")) +
+          '</strong></div><p class="small muted">Account ID: ' + escape(account.id) +
+          ' · UVAN: ' + escape(account.uvan || "Not returned") +
+          (account.status ? ' · Status: ' + escape(account.status) : '') +
+          (account.createdAt ? ' · Created: ' + escape(readable("createdAt", account.createdAt)) : '') +
+          '</p>').join("") + '</section>';
+    } catch (error) {
+      if (request !== state.request || state.module !== "overview") return;
+      target.innerHTML = '<div class="notice error">USD accounts could not load. ' + escape(error.message) + '</div>';
     }
   }
   async function renderFinanceOverview(summary, request, treasuryResult = null) {
@@ -2062,22 +2100,6 @@ export async function mountDashboard({
         '<p class="small muted">' +
         escape(summary.coverage) +
         " Unknown statuses, failed payments and reversals are excluded from confirmed volume. Main account reads are cached up to 15 seconds; customer wallet totals up to 60 seconds.</p></div></div>";
-      if (treasury && !treasury.restricted) {
-        api("accounts").then(({ accounts }) => {
-          if (request !== state.request || state.module !== "overview") return;
-          const usd = accounts.filter((account) => account.currency === "USD");
-          $("finance-overview").insertAdjacentHTML("beforeend",
-            '<div class="card"><h3>USD accounts</h3>' +
-            (usd.length ? usd.map((account) =>
-              '<div class="list-line"><span>' + escape(account.name || account.id) +
-              ' · ' + escape(account.id) + '</span><strong>' +
-              escape(formatAccountAmount(account.availableMinor, "USD")) +
-              '</strong></div><p class="small muted">UVAN: ' + escape(account.uvan || "Not returned") +
-              ' · status: ' + escape(account.status || "Not returned") + '</p>')
-              .join("") : '<p class="muted">No USD account returned by Monime.</p>') +
-            '</div>');
-        }).catch(() => {});
-      }
     };
     if (
       !state.session.roles.some((role) =>
@@ -2126,6 +2148,8 @@ export async function mountDashboard({
       try {
         const accounts = await api("accounts");
         if (state.session !== session || state.module !== "treasury") return;
+        if (accounts.complete === false)
+          $("account-selector-note").textContent = "Some accounts could not load. Refresh to retry.";
         $("main-account-select").innerHTML =
           '<option value="">Main configured account</option>' +
           accounts.accounts

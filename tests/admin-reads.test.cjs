@@ -49,6 +49,9 @@ test("authenticated user navigation fetches one summary and only the requested a
         data: { displayName: "Customer", walletBalance: 25 },
         version: "reviewed",
       };
+      const usdWallet = { id: "fac-dollar", name: "Dollar wallet", currency: "USD", availableMinor: 1234 };
+      if (path === "accounts")
+        return { ok: true, json: async () => ({ accounts: [usdWallet], complete: true }) };
       const result =
         path === "session"
           ? {
@@ -70,6 +73,7 @@ test("authenticated user navigation fetches one summary and only the requested a
               ? {
                   profile,
                   financialAccess: true,
+                  usdWallet,
                   authStatus: "Active",
                   finance: {
                     transactionCount: 0,
@@ -91,6 +95,8 @@ test("authenticated user navigation fetches one summary and only the requested a
     await document
       .getElementById("login-form")
       .onsubmit({ preventDefault() {} });
+    await new Promise(setImmediate);
+    assert.match(document.getElementById("usd-overview").textContent, /Dollar wallet.*\$12\.34/);
     await app.openModule("users");
     calls.length = 0;
     document.querySelector("[data-open]").click();
@@ -100,6 +106,7 @@ test("authenticated user navigation fetches one summary and only the requested a
       ["user-summary"],
     );
     assert.equal(document.getElementById("detail-page").hidden, false);
+    assert.match(document.getElementById("user-profile-view").textContent, /USD account.*\$12\.34.*fac-dollar/);
     calls.length = 0;
     document.getElementById("profile-all-transactions").click();
     await new Promise(setImmediate);

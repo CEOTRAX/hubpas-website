@@ -3,7 +3,7 @@
     {
       "source": "server",
       "codebase": "hubpas-admin",
-      "ignore": ["node_modules", ".git", "local-config.json", "*.log"],
+      "ignore": ["node_modules", ".git", "local-config.json", "user-profile-index.json", "*.log"],
       "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"]
     }
   ]

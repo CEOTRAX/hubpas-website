@@ -697,6 +697,69 @@ async function customerLiabilitiesForOverview(params, actor, services) {
     }
   return { customerLiabilities, error: null };
 }
+function accountView(row) {
+  const available = row.balance?.available;
+  return {
+    id: row.id,
+    name: row.name,
+    uvan: row.uvan,
+    currency: row.currency,
+    availableMinor: available?.currency === row.currency && Number.isSafeInteger(available.value)
+      ? available.value : null,
+    availableCurrency: available?.currency,
+    status: row.status,
+    createdAt: row.createTime,
+    updatedAt: row.updateTime,
+    environment: row.serverEnvironment || process.env.MONIME_ENV,
+  };
+}
+
+async function financialAccounts(readProvider) {
+  const accounts = new Map(), seen = new Set();
+  const signal = AbortSignal.timeout(15000);
+  let after;
+  // A single page can contain only SLE accounts. Follow Monime's opaque cursor.
+  for (let page = 0; page < 40; page++) {
+    let result;
+    try {
+      result = await readProvider("/financial-accounts?withBalance=true", { after, signal });
+    } catch (error) {
+      if (!page) throw error;
+      break;
+    }
+    const rows = Array.isArray(result) ? result : result?.items;
+    if (!Array.isArray(rows)) break;
+    for (const row of rows)
+      if (row?.id && ["SLE", "USD"].includes(row.currency))
+        accounts.set(row.id, accountView(row));
+    after = result.next;
+    if (after == null || after === "") return { accounts: [...accounts.values()], complete: true };
+    if (typeof after !== "string" || after.length > 2000 || seen.has(after)) break;
+    seen.add(after);
+  }
+  return { accounts: [...accounts.values()], complete: false };
+}
+
+async function customerUsdWallet(id, services, params) {
+  const wallet = await services.db.doc("wallet/" + id + "/currencies/USD").get();
+  if (!wallet.exists) return null;
+  const { accountId, currency, reference, createdAt } = wallet.data();
+  const expected = "hubpas-usd-" + crypto.createHash("sha256").update(id).digest("hex").slice(0, 48);
+  if (currency !== "USD" || !/^fac-[a-zA-Z0-9-]+$/.test(accountId) || reference !== expected)
+    return { unavailable: true };
+  const linked = { id: accountId, currency, linkedAt: sanitize(createdAt) };
+  try {
+    const row = await storeFor(services).get("usd-account:" + accountId, 15000,
+      () => (services.providerGet || providerGet)("/financial-accounts/" + accountId + "?withBalance=true"),
+      { fresh: params.get("fresh") === "1" });
+    if (row.id === accountId && row.currency === currency && row.reference === expected)
+      return { ...linked, ...accountView(row) };
+  } catch {
+    // A provider outage must not hide the stored link or the customer's SLE wallet.
+  }
+  return { ...linked, unavailable: true };
+}
+
 async function userSummary(params, actor, services) {
   const id = params.get("id");
   if (!safeId(id)) fail(400, "A valid customer reference is required.");
@@ -741,6 +804,9 @@ async function userSummary(params, actor, services) {
   );
   const snap = await profilePromise;
   if (!snap.exists) fail(404, "Customer not found.");
+  const usdWallet = financial && !actor.deniedResources?.includes("treasury")
+    ? customerUsdWallet(id, services, params).catch(() => ({ unavailable: true }))
+    : undefined;
   const profile = projectRecord(
     id,
     snap.data(),
@@ -863,6 +929,7 @@ async function userSummary(params, actor, services) {
       ),
     ],
     financialAccess: financial,
+    usdWallet: await usdWallet,
     asOf: new Date().toISOString(),
     period: rangeFrom(params) ? "Selected period" : "All time",
   };
@@ -1482,23 +1549,10 @@ async function handleAdmin(req, res, provided) {
         path,
         url.searchParams,
         60000,
-        () => readProvider("/financial-accounts?withBalance=true"),
+        () => financialAccounts(readProvider),
       );
-      const rows = Array.isArray(result) ? result : result.items || [];
       return send(res, 200, {
-        accounts: rows
-          .slice(0, 50)
-          .filter((row) => ["SLE", "USD"].includes(row.currency))
-          .map((row) => ({
-            id: row.id,
-            name: row.name,
-            uvan: row.uvan,
-            currency: row.currency,
-            availableMinor: row.balance?.available?.value,
-            availableCurrency: row.balance?.available?.currency,
-            status: row.status,
-            environment: row.serverEnvironment || process.env.MONIME_ENV,
-          })),
+        ...result,
         notice:
           "Accounts returned by the configured Monime Space; changing payment routing is a separate approved reconciliation workflow.",
       });
@@ -1634,6 +1688,8 @@ async function handleAdmin(req, res, provided) {
   }
 }
 module.exports = {
+  financialAccounts,
+  customerUsdWallet,
   handleAdmin,
   authorize,
   requireRole,

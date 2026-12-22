@@ -240,6 +240,63 @@ async function request(db, path, method = "GET", body, overrides = {}) {
   );
   return res;
 }
+test("Monime list follows opaque cursors past SLE pages and distinguishes incomplete reads", async () => {
+  const db = database({ "adminRoleAssignments/operator": { active: true, roles: ["finance"] } });
+  const sle = Array.from({ length: 50 }, (_, i) => ({ id: "fac-" + i, currency: "SLE" }));
+  const usd = { id: "fac-usd", currency: "USD", balance: { available: { currency: "USD", value: 1234 } } };
+  const providerGet = async (path, { after }) => {
+    assert.equal(path, "/financial-accounts?withBalance=true");
+    if (!after) return { items: sle, next: "a+b/c==" };
+    assert.equal(after, "a+b/c==");
+    return { items: [sle[49], usd, { ...usd, id: "fac-bad", currency: "SLE" }] };
+  };
+  const result = await request(db, "accounts", "GET", undefined, { providerGet });
+  assert.equal(result.body.complete, true);
+  assert.equal(result.body.accounts.length, 52);
+  assert.equal(result.body.accounts[50].availableMinor, 1234);
+  assert.equal(result.body.accounts[51].availableMinor, null);
+  const partial = await request(db, "accounts?retry=1", "GET", undefined, {
+    providerGet: async (_, { after }) => {
+      if (after) throw new Error("timeout");
+      return { items: sle, next: "more" };
+    },
+  });
+  assert.equal(partial.body.complete, false);
+  assert.equal(partial.body.accounts.length, 50);
+});
+
+test("user USD balances require the customer's app reference, matching currency and financial access", async () => {
+  const reference = "hubpas-usd-" + require("node:crypto").createHash("sha256").update("target").digest("hex").slice(0, 48);
+  const role = { active: true, roles: ["finance"] };
+  const db = database({
+    "adminRoleAssignments/operator": role, "users/target": { walletBalance: 5 },
+    "wallet/target/currencies/USD": { accountId: "fac-target", currency: "USD", reference },
+  });
+  let calls = 0;
+  const read = () => request(db, "user-summary?id=target", "GET", undefined, {
+    providerGet: async path => {
+      calls++;
+      assert.equal(path, "/financial-accounts/fac-target?withBalance=true");
+      return { id: "fac-target", reference, currency: "USD", metadata: { secret: "private" },
+        balance: { available: { currency: "USD", value: 0 } } };
+    },
+  });
+  const result = await read();
+  assert.equal(result.body.usdWallet.availableMinor, 0);
+  assert.equal(result.body.usdWallet.metadata, undefined);
+  assert.equal(result.body.profile.data.walletBalance, 5);
+  for (const denied of ["treasury", "wallet"]) {
+    role.deniedResources = [denied];
+    assert.equal((await read()).body.usdWallet, undefined);
+  }
+  assert.equal(calls, 1);
+  role.deniedResources = [];
+  db.docs.get("wallet/target/currencies/USD").reference = "another-user";
+  require("../server/read-cache.cjs").storeFor({ db }).clear();
+  assert.deepEqual((await read()).body.usdWallet, { unavailable: true });
+  assert.equal(calls, 1);
+});
+
 test("server pagination combines ISO/timestamp dates and returns bounded non-overlapping pages", async () => {
   const initial = {
     "adminRoleAssignments/operator": { active: true, roles: ["analyst"] },
