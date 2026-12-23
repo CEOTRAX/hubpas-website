@@ -40,6 +40,9 @@ const labels = {
   amount: "Recorded amount",
   amountMajor: "Recorded amount",
   feeAmount: "Charge",
+  usdAmountMinor: "Amount (USD)",
+  usdFeeMinor: "Fee (USD)",
+  usdChargedMinor: "Total charged (USD)",
   netAmount: "Recorded net amount",
   walletBalance: "Current wallet balance",
   walletHeldBalance: "Held funds",
@@ -58,6 +61,11 @@ const labels = {
 };
 export const fieldLabel = (key) => labels[key] || words(key);
 const types = {
+  usd_transfer: "USD transfer",
+  payment_link: "Payment link",
+  usd_bank: "Bank withdrawal",
+  usd_to_sle: "USD → SLE",
+  sle_to_usd: "SLE → USD",
   withdrawal: "Withdrawal",
   wallet_withdrawal: "Withdrawal",
   transfer_out: "Money sent",
@@ -163,6 +171,7 @@ export function columnsFor(resource) {
       "status",
       "timestamp",
     ],
+    usdTransactions: ["userId", "type", "usdAmountMinor", "usdFeeMinor", "status", "timestamp"],
     walletTransfers: [
       "fromUserId",
       "toUserId",
@@ -277,6 +286,10 @@ export function columnsFor(resource) {
   );
 }
 export function displayCell(row, key) {
+  if (["usdAmountMinor", "usdFeeMinor", "usdChargedMinor"].includes(key))
+    return Number.isSafeInteger(row.data[key])
+      ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(row.data[key] / 100)
+      : "—";
   if (key === "attendeeName")
     return readable(key, row.data.attendeeName || row.data.guestBuyerName || row.people?.userId?.name);
   if (key === "guestBuyerName")

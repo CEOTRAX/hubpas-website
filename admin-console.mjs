@@ -14,7 +14,7 @@ import {
   displayCell,
   recordTitle,
   activityLabel,
-} from "./record-view.mjs?v=20261211-ticket-details";
+} from "./record-view.mjs?v=20261223-usd-activity";
 export const escape = (value) =>
   String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -32,7 +32,8 @@ const resourceNames = {
   ultraAccessRequests: "Ultra requests",
   adminRoleAssignments: "Staff dashboard access",
   wallet: "Customer wallets",
-  walletTransactions: "Wallet activity",
+  walletTransactions: "SLE transactions",
+  usdTransactions: "USD transactions",
   walletTransfers: "Transfers",
   walletTopupTransactions: "Wallet funding",
   orders: "Payment requests",
@@ -52,6 +53,11 @@ const resourceNames = {
 };
 const wordsForResource = (resource) =>
   resourceNames[resource] || titleCase(resource);
+// This tab combines three server-projected sources under wallet activity access.
+const resourceDefinition = name => name === "usdTransactions"
+  ? { dateField: "timestamp", fields: ["status", "userId"], financial: true,
+      notice: "USD funding, payment links, transfers, withdrawals and exchanges. Amounts show the wallet portion in dollars. Fees are separate." }
+  : RESOURCES[name];
 const monetary =
   /amount|price|fee|balance|revenue|deduction|budget|cost|expense/i;
 export const formatValue = (key, value) => readable(key, value);
@@ -431,6 +437,7 @@ export async function mountDashboard({
     return params;
   };
   const demoApi = (path, params) => {
+    if (path === "usd-transactions") return { rows: [], cursor: null };
     if (path === "user-summary") {
       const profile = examples.users.find((row) => row.id === params.get("id"));
       const transactions = examples.walletTransactions
@@ -889,6 +896,8 @@ export async function mountDashboard({
     const module = MODULES.find((module) => module.id === state.module);
     $("resource-tabs").innerHTML = module.resources
       .filter((resource) => state.session.resources.includes(resource))
+      .flatMap(resource => resource === "walletTransactions" && !state.session.deniedResources?.includes("wallet")
+        ? [resource, "usdTransactions"] : [resource])
       .map(
         (resource) =>
           '<button type="button" class="' +
@@ -906,6 +915,8 @@ export async function mountDashboard({
         (button) =>
           (button.onclick = () => {
             state.resource = button.dataset.resource;
+            state.rows = [];
+            $("table").innerHTML = "";
             state.parent = null;
             state.nested = null;
             state.previous = [];
@@ -915,7 +926,12 @@ export async function mountDashboard({
             loadResourceInsights();
           }),
       );
-    const resource = RESOURCES[state.resource];
+    const resource = resourceDefinition(state.resource);
+    const statusSelect = $("record-status");
+    if (!state.defaultStatuses) state.defaultStatuses = statusSelect.innerHTML;
+    statusSelect.innerHTML = state.resource === "usdTransactions"
+      ? '<option value="all">All statuses</option><option value="paid">Paid</option><option value="payment_failed">Payment failed</option><option value="creating">Creating</option><option value="pending">Pending</option><option value="review">Review</option>'
+      : state.defaultStatuses;
     $("parent-wrap").hidden = !resource.parent;
     $("nested-wrap").hidden = !resource.grandchild;
     $("parent-label").textContent =
@@ -994,6 +1010,7 @@ export async function mountDashboard({
     const request = (state.insightsRequest || 0) + 1;
     state.insightsRequest = request;
     const resource = state.resource, module = state.module, target = $("module-insights");
+    if (resource === "usdTransactions") return; // Returned with the transaction page.
     if (RESOURCES[resource]?.parent && !state.parent) {
       target.innerHTML = '<div class="card insight-empty">Choose a parent record to see its activity summary.</div>';
       return;
@@ -1051,7 +1068,7 @@ export async function mountDashboard({
   }
   async function loadRecords(cursor = null) {
     if (cursor === null) state.currentCursor = null;
-    if (RESOURCES[state.resource].parent && !state.parent) {
+    if (resourceDefinition(state.resource).parent && !state.parent) {
       $("table").innerHTML =
         '<div class="empty">Choose a parent event or user ID above to inspect this subcollection.</div>';
       $("page-label").textContent = "Parent record required";
@@ -1059,6 +1076,12 @@ export async function mountDashboard({
       return;
     }
     const request = ++state.request;
+    const usd = state.resource === "usdTransactions";
+    if (usd) {
+      state.rows = [];
+      $("table").innerHTML = "";
+      $("module-insights").innerHTML = '<div class="loader">Loading USD activity…</div>';
+    }
     $("records-error").hidden = true;
     $("records-loading").hidden = false;
     $("next").disabled = true;
@@ -1075,8 +1098,9 @@ export async function mountDashboard({
         params.set("searchField", $("search-field").value);
       }
       if (cursor) params.set("cursor", cursor);
-      const result = await api("records", params);
+      const result = await api(usd ? "usd-transactions" : "records", params);
       if (request !== state.request) return;
+      if (usd) $("module-insights").innerHTML = usdActivityMarkup(result.summary, false);
       state.rows = result.rows;
       state.cursor = result.cursor;
       renderTable(state.rows);
@@ -1091,9 +1115,10 @@ export async function mountDashboard({
       $("last-refresh").textContent =
         "Loaded " +
         new Date().toLocaleTimeString() +
-        " · results cached up to 5 seconds";
+        (usd ? " · USD activity cached up to 30 seconds" : " · results cached up to 5 seconds");
     } catch (error) {
       if (request !== state.request) return;
+      if (usd) $("module-insights").innerHTML = "";
       if ([401, 403].includes(error.status)) state.rows = [];
       $("records-error").hidden = false;
       $("records-error").textContent = error.message;
@@ -1195,7 +1220,7 @@ export async function mountDashboard({
       if (state.parent) params.set("parent", state.parent);
       if (state.nested) params.set("nested", state.nested);
       const detail =
-        resource === "users"
+        resource === "usdTransactions" ? row : resource === "users"
           ? { ...row, data: row.data || {}, version: null }
           : await api("record", params);
       if (session !== state.session || resource !== state.resource) return;
@@ -1290,7 +1315,7 @@ export async function mountDashboard({
           (button) =>
             (button.onclick = () => showAction(button.dataset.action)),
         );
-      $("action-notice").textContent = RESOURCES[state.resource].financial
+      $("action-notice").textContent = resourceDefinition(state.resource).financial
         ? "Financial history is read-only. No balance edits, payment retries, refunds or releases are offered."
         : state.session.actions.length
           ? "Changes require a reason and are recorded atomically with an audit entry."
@@ -1938,14 +1963,23 @@ export async function mountDashboard({
         ["team", "adminRoleAssignments", "Team permissions", "Manage portal access", "♙"],
         ["moderation", "moderationCases", "Moderation queue", "Review cases and support", "⚑"],
       ].filter(([, resource]) => state.session.resources.includes(resource));
+      const activityCards = [...result.cards];
+      if (result.usd && !result.usd.error) {
+        const u = result.usd;
+        activityCards.push(
+          { label: "USD transactions", value: u.count, definition: "All attempts in the selected period." },
+          { label: "USD confirmed volume", amount: formatAccountAmount(u.volumeMinor, "USD"), definition: "Paid transactions, excluding card fees." },
+          { label: "USD paid transactions", value: u.paid, definition: u.pending + " pending · " + u.failed + " failed · " + u.review + " for review" },
+        );
+      }
       $("overview").innerHTML =
         '<div class="dashboard-welcome"><div><div class="eyebrow">Management dashboard</div><h2>See what matters across Hubpas.</h2><p>Monitor the platform, spot changes and move straight to your team’s work.</p></div><div class="welcome-orbit" aria-hidden="true"><span></span><span></span><span></span></div></div>' +
         '<div class="section-heading"><div><div class="eyebrow">Selected period</div><h2>Platform activity</h2></div><span class="section-caption">Live server counts</span></div><div class="metric-grid overview-kpis">' +
-        result.cards.map((card, index) =>
+        activityCards.map((card, index) =>
           '<div class="card metric-card metric-tone-' + index % 4 + '"><div class="metric-top"><span class="metric-icon" aria-hidden="true">' +
           ["◉", "✓", "◇", "▣", "↗", "⌂"][index % 6] +
           '</span><span class="metric-arrow" aria-hidden="true">↗</span></div><div class="metric-label">' +
-          escape(card.label) + '</div><div class="metric-value">' + number(card.value) +
+          escape(card.label) + '</div><div class="metric-value">' + escape(card.amount ?? number(card.value)) +
           '</div><div class="metric-definition">' + escape(card.definition) + '</div></div>',
         ).join('') + '</div>' +
         '<div class="dashboard-main-grid"><div class="card visual-card"><div class="card-heading"><div><div class="eyebrow">Conversion snapshot</div><h2>People & tickets</h2></div><span class="card-icon" aria-hidden="true">◔</span></div>' +
@@ -1957,7 +1991,7 @@ export async function mountDashboard({
           '<button class="workspace-link" data-shortcut="' + id + '"><span class="workspace-link-icon" aria-hidden="true">' + icon + '</span><span><strong>' + label + '</strong><small>' + description + '</small></span><span aria-hidden="true">→</span></button>',
         ).join('') : '<p class="muted">Your role has no additional workspaces assigned.</p>') +
         '</div></div>' +
-        '<div id="finance-overview"></div><div id="usd-overview"></div>' +
+        '<div id="finance-overview"></div>' + usdActivityMarkup(result.usd, true) + '<div id="usd-overview"></div>' +
         '<div class="dashboard-bottom-grid"><div class="card"><div class="card-heading"><div><div class="eyebrow">Data coverage</div><h2>About this view</h2></div></div><p class="muted">' + escape(result.coverage) +
         '</p><p class="small muted">Updated ' + escape(result.asOf) +
         ' · Counts are cached for up to 30 seconds.</p></div><div class="card"><div class="card-heading"><div><div class="eyebrow">Attention</div><h2>Source status</h2></div><span class="status-dot ' +
@@ -1970,14 +2004,30 @@ export async function mountDashboard({
         (button.onclick = () => openModule(button.dataset.shortcut)),
       );
       renderFinanceOverview(result, request, treasuryResult);
-      if (treasuryResult) renderUsdOverview(request);
+      if ($("open-usd-transactions"))
+        $("open-usd-transactions").onclick = () => openModule("wallets", { resource: "usdTransactions", searchField: "id" });
+      if (treasuryResult) renderUsdOverview(request, result.usd?.byAccount);
     } catch (error) {
       if (request === state.request)
         $("overview").innerHTML =
           '<div class="notice error">' + escape(error.message) + "</div>";
     }
   }
-  async function renderUsdOverview(request) {
+  function usdActivityMarkup(summary, overview) {
+    if (!summary) return "";
+    if (summary.error) return '<div class="notice error">USD activity unavailable. ' + escape(summary.error) + '</div>';
+    const metric = (label, value, note) =>
+      '<div class="card"><div class="metric-label">' + label + '</div><div class="metric-value">' +
+      escape(value) + '</div><p class="small muted">' + escape(note) + '</p></div>';
+    return '<div class="section-heading"><div><div class="eyebrow">Selected period · UTC</div><h2>USD activity</h2></div>' +
+      (overview ? '<button type="button" id="open-usd-transactions">View USD transactions →</button>' : '') +
+      '</div><div class="metric-grid finance-primary">' +
+      metric("Confirmed volume", formatAccountAmount(summary.volumeMinor, "USD"), "Wallet amounts after card fees. Transfers counted once.") +
+      metric("Paid transactions", summary.paid, "Out of " + summary.count + " attempts") +
+      metric("Failed transactions", summary.failed, summary.pending + " pending · " + summary.review + " for review") +
+      '</div>';
+  }
+  async function renderUsdOverview(request, byAccount) {
     const target = $("usd-overview");
     target.innerHTML = '<div class="card"><h3>USD accounts</h3><p role="status">Loading USD balances…</p></div>';
     try {
@@ -1988,14 +2038,21 @@ export async function mountDashboard({
         (complete ? "" : " shown") + '</h3>' +
         (complete !== true ? '<p class="notice">The account list is incomplete. Refresh to check for more USD accounts.</p>'
           : !usd.length ? '<p class="muted">No USD accounts in the connected Monime Space.</p>' : "") +
-        usd.map((account) =>
-          '<div class="list-line"><span>' + escape(account.name || account.id) +
-          '</span><strong>' + escape(formatAccountAmount(account.availableMinor, "USD")) +
-          '</strong></div><p class="small muted">Account ID: ' + escape(account.id) +
+        (byAccount ? '<p class="small muted">Activity follows the selected dates. A transfer appears on both accounts. Balances are current.</p>' : '') +
+        usd.map((account) => {
+          const activity = byAccount?.[account.id];
+          return '<div class="usd-account"><div class="list-line"><strong>' + escape(account.name || account.id) +
+          '</strong><span>Available now · <strong>' + escape(formatAccountAmount(account.availableMinor, "USD")) +
+          '</strong></span></div>' +
+          (byAccount ? '<div class="usd-account-period"><span>Selected period</span><strong>' +
+            escape(formatAccountAmount(activity?.volumeMinor ?? 0, "USD")) + ' confirmed</strong><span>' +
+            escape(activity?.paid ?? 0) + ' paid / ' + escape(activity?.count ?? 0) + ' attempts</span></div>' : '') +
+          '<p class="small muted">Account ID: ' + escape(account.id) +
           ' · UVAN: ' + escape(account.uvan || "Not returned") +
           (account.status ? ' · Status: ' + escape(account.status) : '') +
           (account.createdAt ? ' · Created: ' + escape(readable("createdAt", account.createdAt)) : '') +
-          '</p>').join("") + '</section>';
+          '</p></div>';
+        }).join("") + '</section>';
     } catch (error) {
       if (request !== state.request || state.module !== "overview") return;
       target.innerHTML = '<div class="notice error">USD accounts could not load. ' + escape(error.message) + '</div>';

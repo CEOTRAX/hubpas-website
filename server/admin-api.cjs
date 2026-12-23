@@ -15,6 +15,7 @@ const { enrichRecords } = require("./record-identities.cjs");
 const { cachedRead, storeFor } = require("./read-cache.cjs");
 const { listFields, summaryFields } = require("./record-projections.cjs");
 const { nameMatchScore } = require("./name-search.cjs");
+const { usdPeriod, usdPage } = require("./usd-activity.cjs");
 const localCursorSecret = crypto.randomBytes(32).toString("hex");
 const codec = {
   current: () => {
@@ -514,10 +515,22 @@ async function countResource(name, params, actor, services, filters = {}) {
   );
   return values.reduce((sum, value) => sum + value, 0);
 }
+function canReadUsd(actor) {
+  return actor.roles.some(role => ["super_admin", "finance", "analyst"].includes(role)) &&
+    !actor.deniedResources?.includes("walletTransactions") && !actor.deniedResources?.includes("wallet");
+}
+
 async function overview(params, actor, services) {
   // The current wallet snapshot is independent of the period counts. Start it
   // alongside the count queries so a cold aggregate does not add another round trip.
   const liabilitiesPromise = customerLiabilitiesForOverview(params, actor, services);
+  const usdPromise = canReadUsd(actor)
+    ? usdPeriod(params, rangeFrom(params), services).then(({ summary, byAccount }) => ({
+        ...summary,
+        ...(actor.roles.some(role => ["super_admin", "finance"].includes(role)) &&
+          !actor.deniedResources?.includes("treasury") ? { byAccount } : {}),
+      })).catch(error => ({ error: safeMessage(error) }))
+    : undefined;
   const names = [
     "users",
     "events",
@@ -620,6 +633,8 @@ async function overview(params, actor, services) {
       data.walletTransactions &&
       countValue(2) > data.walletTransactions.rows.length);
   const { customerLiabilities, error: liabilitiesError } = await liabilitiesPromise;
+  const usd = await usdPromise;
+  if (usd?.error) errors.push({ resource: "USD transactions", message: usd.error });
   if (liabilitiesError)
     errors.push({
       resource: "customer-wallet-liabilities",
@@ -627,6 +642,7 @@ async function overview(params, actor, services) {
     });
   return {
     cards,
+    usd,
     finance,
     customerLiabilities,
     errors,
@@ -1456,6 +1472,10 @@ async function handleAdmin(req, res, provided) {
     if (req.method === "GET" && path === "website-insights") {
       allowResource(actor, "websiteInsights");
       return send(res, 200, await cachedRead(services, actor, path, url.searchParams, 60000, () => require('./site-metrics.cjs').readWebsiteInsights(url.searchParams, services)));
+    }
+    if (req.method === "GET" && path === "usd-transactions") {
+      if (!canReadUsd(actor)) fail(403, "USD wallet activity is restricted for this role.");
+      return send(res, 200, await usdPage(url.searchParams, rangeFrom(url.searchParams), actor, services, codec));
     }
     if (req.method === "GET" && path === "overview")
       return send(

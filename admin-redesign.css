@@ -185,6 +185,12 @@ a { color: #c3c3c3; }
 
 .finance-primary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .finance-primary .card { background: #232323; }
+.usd-account { padding: 14px 0; overflow-wrap: anywhere; }
+.usd-account + .usd-account { border-top: 1px solid #393939; }
+.usd-account .list-line { flex-wrap: wrap; border-bottom: none; padding: 0; }
+.usd-account-period { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 14px; }
+.usd-account-period strong { color: #9ee6c1; }
+.usd-account p { margin: 8px 0 0; }
 .finance-primary .metric-value { font-size: clamp(25px, 2.2vw, 33px); }
 .finance-breakdown { align-items: start; }
 .finance-chart { display: grid; gap: 13px; margin: 22px 0; }

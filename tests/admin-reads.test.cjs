@@ -50,6 +50,12 @@ test("authenticated user navigation fetches one summary and only the requested a
         version: "reviewed",
       };
       const usdWallet = { id: "fac-dollar", name: "Dollar wallet", currency: "USD", availableMinor: 1234 };
+      const usd = { count: 3, paid: 1, failed: 2, pending: 0, review: 0, volumeMinor: 981 };
+      if (path === "usd-transactions")
+        return { ok: true, json: async () => ({ summary: usd, cursor: null, rows: [{
+          id: "order-one", people: { userId: { name: "Customer" } },
+          data: { type: "topup", usdAmountMinor: 981, usdFeeMinor: 19, usdChargedMinor: 1000, status: "paid" }
+        }] }) };
       if (path === "accounts")
         return { ok: true, json: async () => ({ accounts: [usdWallet], complete: true }) };
       const result =
@@ -87,7 +93,7 @@ test("authenticated user navigation fetches one summary and only the requested a
                 }
               : path === "resource-insights"
                 ? { total: 0, sampleSize: 0, exact: true, facets: [], daily: [], errors: [] }
-              : { cards: [], errors: [], coverage: "test", asOf: "test" };
+              : { cards: [], errors: [], coverage: "test", asOf: "test", usd: { ...usd, byAccount: { "fac-dollar": usd } } };
       return { ok: true, json: async () => result };
     },
   });
@@ -97,6 +103,20 @@ test("authenticated user navigation fetches one summary and only the requested a
       .onsubmit({ preventDefault() {} });
     await new Promise(setImmediate);
     assert.match(document.getElementById("usd-overview").textContent, /Dollar wallet.*\$12\.34/);
+    assert.match(document.getElementById("usd-overview").textContent, /\$9\.81 confirmed.*1 paid \/ 3 attempts/);
+    assert.match(document.querySelector(".overview-kpis").textContent, /USD transactions3.*USD confirmed volume\$9\.81/);
+    const dates = calls.find(call => call.path === "overview").params;
+    await document.getElementById("open-usd-transactions").onclick();
+    const query = calls.find(call => call.path === "usd-transactions").params;
+    assert.equal(query.get("from"), dates.get("from"));
+    assert.equal(query.get("to"), dates.get("to"));
+    assert.match(document.getElementById("table").textContent, /Wallet funding.*\$9\.81.*\$0\.19/);
+    document.querySelector("[data-open]").click();
+    assert.match(document.getElementById("detail-fields").textContent, /\$10\.00/);
+    document.getElementById("close-detail").click();
+    document.getElementById("record-status").value = "paid";
+    await app.loadRecords();
+    assert.equal(calls.at(-1).params.get("status"), "paid");
     await app.openModule("users");
     calls.length = 0;
     document.querySelector("[data-open]").click();

@@ -942,6 +942,44 @@ test("cached lists still enforce current permissions and token revocation on eve
   assert.notEqual(denied.status, 200);
 });
 
+test("USD overview and records share UTC dates, net funding, one transfer and the USD leg of exchanges", async () => {
+  const createdAt = new Date("2026-12-23T00:00:00Z");
+  const paid = { currency: "USD", status: "paid", createdAt };
+  const role = { active: true, roles: ["finance"] };
+  const db = database({
+    "adminRoleAssignments/operator": role,
+    "usdWalletOrders/top": { ...paid, kind: "topup", recipientId: "alice", accountId: "fac-a",
+      amountMinor: 520, creditMinor: 500, feeMinor: 20, accessToken: "private" },
+    "usdWalletOrders/link": { ...paid, kind: "payment_link", status: "payment_failed", amountMinor: 900, accountId: "fac-a" },
+    "usdWalletOrders/next": { ...paid, createdAt: new Date("2026-12-24T00:00:00Z"), amountMinor: 999 },
+    "usdWalletOrders/old": { ...paid, createdAt: new Date("2026-12-22T23:59:59Z"), amountMinor: 999 },
+    "usdWalletTransfers/send": { currency: "USD", firstAttemptAt: createdAt, fromUid: "alice", toUid: "bob",
+      fromAccount: "fac-a", toAccount: "fac-b", status: "paid", amountMinor: 250 },
+    "usdWithdrawals/fx": { createdAt, uid: "bob", action: "sle_to_usd", source: "SLE", destination: "USD",
+      debitMinor: 2600, receiveMinor: 100, usd: "fac-b", status: "paid" },
+    "usdWithdrawals/bank": { createdAt, uid: "bob", action: "usd_bank", source: "USD", debitMinor: 400,
+      bank: { accountNumber: "private" }, usd: "fac-b", status: "pending" },
+  });
+  const period = "?from=2026-12-23&to=2026-12-23";
+  const { usd } = (await request(db, "overview" + period)).body;
+  assert.equal(usd.count, 5);
+  assert.equal(usd.volumeMinor, 850);
+  assert.equal(usd.paid, 3);
+  assert.equal(usd.failed, 1);
+  assert.equal(usd.pending, 1);
+  assert.equal(usd.byAccount["fac-a"].volumeMinor, 750);
+  assert.equal(usd.byAccount["fac-b"].volumeMinor, 350);
+  const list = (await request(db, "usd-transactions" + period)).body;
+  assert.equal(list.rows.length, 5);
+  assert.equal(list.summary.volumeMinor, 850);
+  assert.doesNotMatch(JSON.stringify(list), /private|fac-a|fac-b/);
+  const matches = await request(db, "usd-transactions" + period + "&searchField=userId&search=bob&status=paid");
+  assert.deepEqual(matches.body.rows.map(r => r.id).sort(), ["fx", "send"]);
+  role.deniedResources = ["walletTransactions"];
+  assert.equal((await request(db, "usd-transactions" + period)).status, 403);
+  assert.equal((await request(db, "overview" + period)).body.usd, undefined);
+});
+
 test("overview uses aggregate counts instead of loading operational collections", async () => {
   const db = database({
     "adminRoleAssignments/operator": { active: true, roles: ["finance"] },
