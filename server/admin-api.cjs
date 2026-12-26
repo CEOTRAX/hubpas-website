@@ -16,6 +16,7 @@ const { cachedRead, storeFor } = require("./read-cache.cjs");
 const { listFields, summaryFields } = require("./record-projections.cjs");
 const { nameMatchScore } = require("./name-search.cjs");
 const { usdPeriod, usdPage } = require("./usd-activity.cjs");
+const { canManageCharges, eventCharges } = require("./event-charges.cjs");
 const localCursorSecret = crypto.randomBytes(32).toString("hex");
 const codec = {
   current: () => {
@@ -1392,6 +1393,7 @@ async function handleAdmin(req, res, provided) {
         deniedResources: actor.deniedResources,
         deniedActions: actor.deniedActions,
         canManageAccess: actor.roles.includes("super_admin"),
+        canManageCharges: canManageCharges(actor),
         accessManagementEnabled:
           process.env.ADMIN_ACCESS_MANAGEMENT_ENABLED === "true",
         eventManagementEnabled:
@@ -1513,6 +1515,12 @@ async function handleAdmin(req, res, provided) {
       const result = await require('./admin-events.cjs').mutateEvent(await bodyFrom(req), actor, services);
       storeFor(services).clear();
       return send(res, 200, result);
+    }
+    if (req.method === "GET" && path === "event-charges")
+      return send(res, 200, await eventCharges(url.searchParams.get("id"), actor, services));
+    if (req.method === "POST" && path === "event-charges") {
+      const change = await bodyFrom(req);
+      return send(res, 200, await eventCharges(change?.id, actor, services, change));
     }
     if (req.method === "POST" && path === "event-venue-partner") {
       const result = await require('./admin-events.cjs').updateVenuePartnerAgreement(await bodyFrom(req), actor, services);

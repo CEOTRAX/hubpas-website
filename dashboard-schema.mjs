@@ -441,6 +441,12 @@ export const MODULES = [
   },
 ];
 export const ACTIONS = {
+  "event.charges": {
+    resource: "events",
+    roles: ["super_admin"],
+    label: "Set ticket and table charges",
+    description: "Set or reset the commission on new ticket and table purchases for an event.",
+  },
   "event.manage": {
     resource: "events",
     roles: ["super_admin", "operations"],

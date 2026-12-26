@@ -965,6 +965,13 @@ footer {
 .event-management-form h3 { grid-column: 1 / -1; }
 .event-management-form button[type="submit"] { justify-self: start; }
 .event-management-form textarea { min-height: 110px; }
+.event-charge-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.event-charge-form > :not(.event-charge-rate) { grid-column: 1 / -1; }
+.event-charge-rate { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid #393939; border-radius: 14px; }
+.event-charge-rate input { width: 100%; min-width: 0; }
+.event-charge-rate button { margin-top: auto; align-self: start; }
+.event-charge-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 700px) { .event-charge-form { grid-template-columns: minmax(0, 1fr); } }
 .event-management-chart { display: flex; align-items: end; gap: 5px; min-height: 180px; overflow-x: auto; padding: 14px 0; }
 .event-management-chart > div { min-width: 22px; height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 5px; }
 .event-management-chart span { display: block; width: 16px; min-height: 3px; border-radius: 4px 4px 0 0; background: linear-gradient(#fff, #747474); }

@@ -1,4 +1,4 @@
-import { MODULES, RESOURCES, ACTIONS, VERSION } from "./dashboard-schema.mjs";
+import { MODULES, RESOURCES, ACTIONS, VERSION } from "./dashboard-schema.mjs?v=event-charges";
 import { dateRange, leones, eventStats, inRange, resourceSummary } from "./admin-insights.mjs";
 const formatAccountAmount = (minor, currency) =>
   Number.isSafeInteger(minor) && ["SLE", "USD"].includes(currency)
@@ -1288,7 +1288,7 @@ export async function mountDashboard({
         .filter(
           ([name, action]) =>
             action.resource === state.resource &&
-            !["event.manage", "event.scan", "event.notify", "event.boost", "event.configure"].includes(name) &&
+            !["event.manage", "event.charges", "event.scan", "event.notify", "event.boost", "event.configure"].includes(name) &&
             state.session.actions.includes(name),
         )
         .map(
@@ -2461,12 +2461,113 @@ export async function mountDashboard({
   const managedRows = (title, rows, fields) => '<div class="event-management-group"><h3>' + escape(title) + '</h3>' + (rows.length
     ? '<div class="event-management-items">' + rows.map(row => '<div><strong>' + escape(row.id) + '</strong><span>' + escape(fields.map(field => row.data[field] ?? "").filter(Boolean).join(" · ")) + '</span></div>').join("") + '</div>'
     : '<p class="muted small">No records in this sample.</p>') + '</div>';
+  async function showEventCharges(content, id, title) {
+    const section = document.createElement("section");
+    section.className = "event-management-group";
+    content.replaceChildren(section);
+    section.textContent = "Loading charges…";
+    const reload = () => showEventCharges(content, id, title);
+    const fields = [["ticketRateBps", "Ticket"], ["tableRateBps", "Table"]];
+    function render(saved, message = "") {
+      if (!section.isConnected) return;
+      const inherited = saved.source + (saved.fallbackBps === null ? "" : " · " + saved.fallbackBps / 100 + "%");
+      const describe = value => value === null ? inherited : value / 100 + "%";
+      section.innerHTML = `
+        <h3>Ticket &amp; table charges</h3>
+        <p class="muted">Set Hubpas commission for new purchases at this event. Leave a field blank to use the default, or enter 0 to waive that charge. Existing orders and other sales stay unchanged.</p>
+        <form class="event-charge-form">
+          ${fields.map(([key, label]) => `
+            <div class="event-charge-rate">
+              <label class="field"><span>${label} charge (%)</span>
+                <input name="${key}" type="text" inputmode="decimal" maxlength="6" autocomplete="off"
+                  value="${saved[key] === null ? "" : saved[key] / 100}" placeholder="${escape(inherited)}" />
+              </label>
+              <small>Saved · ${escape(describe(saved[key]))}</small>
+              <output class="muted small"></output>
+              <button type="button" aria-label="Reset ${label.toLowerCase()} charge to default">Use default</button>
+            </div>`).join("")}
+          <label class="field"><span>Reason for the change</span>
+            <textarea name="reason" rows="2" required minlength="10" maxlength="500" placeholder="Enter at least 10 characters for the audit log"></textarea>
+          </label>
+          <div class="event-charge-actions">
+            <button type="submit" class="primary" disabled>Save charges</button>
+            <button type="button" data-reload>Reload charges</button>
+          </div>
+          <p class="muted small" role="status"></p>
+        </form>`;
+      const form = section.querySelector("form");
+      const feedback = form.querySelector('[role="status"]');
+      const submit = form.querySelector('[type="submit"]');
+      const reason = form.elements.namedItem("reason");
+      const rates = {};
+      const refresh = () => {
+        let valid = true;
+        for (const [key] of fields) {
+          const input = form.elements.namedItem(key);
+          const value = input.value.trim();
+          const rate = value === "" ? null : Math.round(Number(value) * 100);
+          const invalid = value !== "" && (!/^(?:\d{1,3}(?:\.\d{1,2})?|\.\d{1,2})$/.test(value) || rate > 10000);
+          const error = invalid ? "Enter 0–100 with up to two decimal places." : "";
+          input.setCustomValidity(error);
+          valid = valid && !invalid;
+          rates[key] = rate;
+          const box = input.closest(".event-charge-rate");
+          box.querySelector("button").disabled = !value;
+          box.querySelector("output").textContent = error || (rate === null ? "Default · " + inherited :
+            "On Le 100, Hubpas receives " + leones(rate / 100) + " and the host receives " + leones(100 - rate / 100) + ".");
+        }
+        feedback.textContent = "";
+        submit.disabled = !valid || reason.value.trim().length < 10 || fields.every(([key]) => rates[key] === saved[key]);
+      };
+      form.oninput = refresh;
+      form.querySelector("[data-reload]").onclick = reload;
+      form.querySelectorAll(".event-charge-rate button").forEach(button => {
+        button.onclick = () => {
+          const input = button.parentElement.querySelector("input");
+          input.value = "";
+          refresh();
+          input.focus();
+        };
+      });
+      refresh();
+      feedback.textContent = message;
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (managedEventBusy) return;
+        refresh();
+        if (submit.disabled || !window.confirm("Save charges for " + (title || id) + "?\nTickets · " +
+          describe(rates.ticketRateBps) + "\nTables · " + describe(rates.tableRateBps))) return;
+        managedEventBusy = true;
+        for (const control of form.elements) control.disabled = true;
+        feedback.textContent = "Saving charges…";
+        try {
+          const result = await api("event-charges", new URLSearchParams(), "POST", {
+            id, ...rates, revision: saved.revision, reason: reason.value.trim(), requestId: crypto.randomUUID(),
+          });
+          render(result, "Charges saved for new purchases.");
+        } catch (error) {
+          for (const control of form.elements) control.disabled = false;
+          refresh();
+          feedback.textContent = error.message;
+        } finally { managedEventBusy = false; }
+      };
+    }
+    try { render(await api("event-charges", new URLSearchParams({ id }))); }
+    catch (error) {
+      section.innerHTML = '<p role="alert"></p><button type="button">Reload charges</button>';
+      section.querySelector("p").textContent = error.message;
+      section.querySelector("button").onclick = reload;
+    }
+  }
+  let eventDetailRequest = 0;
   async function openManagedEvent(id) {
+    const request = ++eventDetailRequest;
     const panel = $("event-management-detail");
     panel.hidden = false;
     panel.innerHTML = '<p class="muted">Loading event details…</p>';
     try {
       const detail = await api("event-management-detail", new URLSearchParams({ id }));
+      if (request !== eventDetailRequest) return;
       state.managedEvent = detail;
       const d = detail.data;
       const canEdit = !preview && state.session.eventManagementEnabled === true;
@@ -2488,6 +2589,10 @@ export async function mountDashboard({
         '<div class="event-management-stats"><div><small>Views</small><strong>' + escape(d.views || 0) + '</strong></div><div><small>Going</small><strong>' + escape(d.goingCount || 0) + '</strong></div><div><small>RSVPs</small><strong>' + escape(d.rsvpCount || 0) + '</strong></div><div><small>Tickets sold</small><strong>' + escape(soldCount) + '</strong></div><div><small>Boost campaigns</small><strong>' + detail.boosts.length + '</strong></div></div>' +
         '<div class="event-management-tabs"><button type="button" data-event-tab="details">Event details</button><button type="button" data-event-tab="access">Access</button><button type="button" data-event-tab="tickets">Tickets</button>' + (canManageVenuePartner ? '<button type="button" data-event-tab="partner">Venue partner</button>' : '') + '<button type="button" data-event-tab="lists">Access lists</button><button type="button" data-event-tab="analytics">Analytics & revenue</button><button type="button" data-event-tab="boosts">Boosts</button><button type="button" data-event-tab="notifications">Notifications</button><button type="button" data-event-tab="audit">Audit</button></div>' +
         '<div id="managed-event-tab"></div><p class="muted small">Lists show up to 50 recent matching records each; audit shows up to 100. Use the linked workspace records for deeper investigation.</p><p id="managed-event-feedback" class="muted small" role="status"></p>';
+      if (!preview && state.session.canManageCharges) {
+        panel.querySelector('[data-event-tab="access"]').insertAdjacentHTML("beforebegin",
+          '<button type="button" data-event-tab="charges">Ticket &amp; table charges</button>');
+      }
       $("managed-event-close").onclick = () => { panel.hidden = true; state.managedEvent = null; };
       const showTickets = async after => {
         const content = $("managed-event-tab");
@@ -2517,6 +2622,7 @@ export async function mountDashboard({
       const renderTab = tab => {
         const content = $("managed-event-tab");
         panel.querySelectorAll("[data-event-tab]").forEach(button => button.classList.toggle("active", button.dataset.eventTab === tab));
+        if (tab === "charges") return showEventCharges(content, id, d.title);
         if (tab === "details") {
           content.innerHTML = tierSummary + '<div class="event-management-group"><h3>Ticket finances</h3>' + financeSummary + '</div>' + '<div class="event-management-group"><h3>Public discovery</h3><p>Current visibility: <strong>' + escape(d.publicVisibility || "visible") + '</strong>. Tickets and payment records remain intact.</p>' + (canEdit ? '<div class="detail-actions"><button data-visibility="hidden">Hide event</button><button data-visibility="visible">Restore publicly</button><button data-visibility="removed">Remove from discovery</button></div>' : '') + '</div>' +
             '<form id="managed-detail-form" class="event-management-form"><h3>Edit event</h3>' + detailFields.map(field => '<label class="field"><span>' + escape(fieldLabel(field)) + '</span>' + (field === "description" ? '<textarea name="' + field + '" rows="4">' + escape(d[field] || "") + '</textarea>' : '<input name="' + field + '" value="' + escape(d[field] ?? "") + '" />') + '</label>').join("") + (canEdit ? '<button type="submit">Save event details</button>' : '') + '</form>' +
@@ -2638,7 +2744,7 @@ export async function mountDashboard({
       panel.querySelectorAll("[data-event-tab]").forEach(button => button.onclick = () => renderTab(button.dataset.eventTab));
       renderTab("details");
       panel.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch (error) { panel.innerHTML = '<p class="muted">' + escape(error.message) + '</p>'; }
+    } catch (error) { if (request === eventDetailRequest) panel.innerHTML = '<p class="muted">' + escape(error.message) + '</p>'; }
   }
   async function submitManagedAction(id, action, value, label) {
     if (managedEventBusy) return;

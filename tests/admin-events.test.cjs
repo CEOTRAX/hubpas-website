@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mutateEvent, eventDetail, eventTicketQr, listEvents, scanTicket, queueNotification, configureEventFeature, updateVenuePartnerAgreement } = require('../server/admin-events.cjs');
 const { cursorCodec } = require('../server/admin-policy.cjs');
+const { eventCharges } = require('../server/event-charges.cjs');
 
 function memoryServices() {
   const values = new Map([
@@ -48,6 +49,55 @@ function memoryServices() {
   return { db, values, writes, FieldValue: { serverTimestamp: () => 'SERVER_TIME' }, FieldPath: { documentId: () => '__name__' } };
 }
 const owner = { uid: 'admin-one', roles: ['super_admin'], deniedResources: [], deniedActions: [] };
+
+test('event charges are independent, audited, idempotent and restricted to the current host', async t => {
+  const prior = process.env.ADMIN_EVENT_ACTIONS_ENABLED;
+  t.after(() => { if (prior === undefined) delete process.env.ADMIN_EVENT_ACTIONS_ENABLED; else process.env.ADMIN_EVENT_ACTIONS_ENABLED = prior; });
+  const services = memoryServices();
+  const { values, writes } = services;
+  const get = () => eventCharges('e1', owner, services);
+  process.env.ADMIN_EVENT_ACTIONS_ENABLED = 'false';
+  await assert.rejects(get(), { status: 403 });
+  process.env.ADMIN_EVENT_ACTIONS_ENABLED = 'true';
+  for (const restrictions of [{ roles: ['operations'] }, { deniedActions: ['event.charges'] },
+    { deniedActions: ['pricing.update'] }, { deniedResources: ['platformPricing'] }, { deniedActions: ['event.manage'] }]) {
+    await assert.rejects(eventCharges('e1', { ...owner, ...restrictions }, services), { status: 403 });
+  }
+  assert.equal((await get()).source, 'Host subscription');
+  values.set('userFeeOverrides/host-one', { rates: { event: 125, ticket: 250 } });
+  assert.equal((await get()).fallbackBps, 250);
+  values.set('eventFeeOverrides/e1', { rateBps: 300 });
+  const initial = await get();
+  assert.equal(initial.fallbackBps, 300);
+  const change = { ticketRateBps: 0, tableRateBps: 175, revision: initial.revision,
+    reason: 'Special terms for this event', requestId: 'independent-rates-1' };
+  const set = input => eventCharges('e1', owner, services, input);
+  for (const invalid of [undefined, false, '', '25', -1, 0.1, 10001, [2]]) {
+    await assert.rejects(set({ ...change, tableRateBps: invalid }), { status: 400 });
+  }
+  await assert.rejects(set({ ...change, reason: 'short' }), { status: 400 });
+  assert.equal(writes.length, 0);
+  const saved = await set(change);
+  assert.equal(saved.ticketRateBps, 0);
+  assert.equal(saved.tableRateBps, 175);
+  assert.deepEqual(await set(change), saved);
+  assert.equal(writes.length, 3);
+  const log = values.get('adminAuditLogs/audit-1');
+  assert.deepEqual(log.before, initial);
+  assert.deepEqual(log.after, saved);
+  assert.equal(log.reason, change.reason);
+  await assert.rejects(set({ ...change, ticketRateBps: 10 }), { status: 409 });
+  const reset = { ...change, tableRateBps: null, requestId: 'independent-rates-2' };
+  await assert.rejects(set(reset), { status: 409 });
+  const updated = await set({ ...reset, revision: saved.revision });
+  assert.equal(updated.tableRateBps, null);
+  assert.equal(updated.ticketRateBps, 0);
+  assert.equal(updated.fallbackBps, 300);
+  assert.equal(writes.some(([, path]) => /^(events|tickets|userFeeOverrides|eventFeeOverrides)\//.test(path)), false);
+  values.get('events/e1').hostId = 'new-host';
+  assert.equal((await get()).ticketRateBps, null);
+  await assert.rejects(set({ ...change, revision: updated.revision, requestId: 'independent-rates-3' }), { status: 409 });
+});
 const request = (value, requestId = 'unique-request-123') => ({ id: 'e1', action: 'visibility', value, reason: 'Policy review requires a visibility change', requestId });
 
 test('ticket QR preview is scoped to the event and owner role', async () => {
