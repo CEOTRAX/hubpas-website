@@ -1,18 +1,18 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {handleSiteMetrics,parseEvent,countersFor,range,readWebsiteInsights}=require('../server/site-metrics.cjs');
-test('Android download defaults to the new ARM64 APK and offers ARMv7',()=>{
+test('Android download links to the signed universal APK',()=>{
   const fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('../server/node_modules/jsdom');
   const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
   const dom=new JSDOM(html);
   const links=[...dom.window.document.querySelectorAll('[data-android-download]')];
-  assert.equal(links.length,2);
+  assert.equal(links.length,1);
   assert.equal(links[0]?.tagName,'A');
   const url=new URL(links[0].href);
   assert.equal(url.hostname,'firebasestorage.googleapis.com');
-  assert.match(url.pathname,/Hubpas-1\.0\.45-arm64-347c00d0\.apk$/);
+  assert.equal(decodeURIComponent(url.pathname),'/v0/b/dmap-50136.firebasestorage.app/o/downloads/Hubpas-1.0.96-844c5ab2.apk');
+  assert.match(links[0].textContent,/v1\.0\.96 · Universal APK · 35 MB/);
   assert.equal(url.searchParams.get('alt'),'media');
   assert.match(url.searchParams.get('token'),/^[a-f0-9-]{36}$/);
-  assert.match(new URL(links[1].href).pathname,/Hubpas-1\.0\.45-armv7-a533830b\.apk$/);
   assert.doesNotMatch(html,/Android download unavailable/);
   dom.window.close();
 });

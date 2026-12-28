@@ -1,12 +1,15 @@
 # Android download
 
-The [website download card](https://www.hubpas.com/#get-hubpas) offers signed 64-bit and 32-bit Android releases for version 1.0.51 (version code 52).
+The [website download card](https://www.hubpas.com/#get-hubpas) offers Hubpas 1.0.96 (version code 97) for Android 8.0 and later. The universal APK includes arm64-v8a, armeabi-v7a, x86 and x86_64.
 
-| Release | Firebase Storage object | Size | SHA-256 |
-| --- | --- | ---: | --- |
-| arm64 | `downloads/Hubpas-1.0.51-arm64-bbede478.apk` | 73,369,866 bytes | `bbede4780803b5e3ae4851403ea011747ce9e1fb8b94c528f056712d5e2058ac` |
-| armv7 | `downloads/Hubpas-1.0.51-armv7-1d45dc75.apk` | 62,040,666 bytes | `1d45dc755171b0e5ac22aad5d3b66df29ee1ec2f68ee2b2e3217caf483a6f4ca` |
+| Field | Verified value |
+| --- | --- |
+| Package | `com.hubpasstudio.hubpas` |
+| Firebase Storage object | `downloads/Hubpas-1.0.96-844c5ab2.apk` |
+| Size | 36,627,704 bytes (35 MiB) |
+| SHA-256 | `844c5ab22eeda61fe6aeda397d113b15665f433add18541e936311724feab12f` |
+| Signing certificate SHA-256 | `166d6ea0ca77c0ed8e9a5702047b363d148d7ed33cc4a1f7d72b2d266e3485bb` |
 
-Both are non-debuggable release builds of `com.hubpasstudio.hubpas`, signed by the existing Hubpas certificate. Signature, alignment, ABI, native class, and bundled web asset verification passed. The APKs are excluded from Git due to size.
+The APK passed Android signature and alignment checks. The binary stays in Firebase Storage outside Git.
 
-For a later signed release, verify package, signature, version and supported architectures, then run `node server/upload-apk-resilient.cjs <release.apk> <version> <expected-sha256> [arm64|armv7]` with the configured local Firebase account. Publish each URL only after checking its download headers and size.
+For a later universal release, verify the package, signature, version and CPU architectures. Run `node server/upload-apk-resilient.cjs <release.apk> <version> <expected-sha256> universal` with the configured Firebase account. Check the downloaded file against the expected SHA-256 before updating the website link and its test.
